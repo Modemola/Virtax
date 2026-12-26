@@ -82,7 +82,7 @@ jobs:
           sql "$m" "insert into customers select g, 'ZAINAB customer '||g, 'ZAINAB'||g||'@example.com' from generate_series(1,2000) g"
           sql "$m" "delete from customers where id > 1000"
           sql "$m" "vacuum customers"; sql "$m" "checkpoint"
-          vx machine exec "$m" -- sh -c 'cat > /swap && chmod +x /swap && sync' < swap
+          vx machine fs write "$m" /swap --input swap --mode 755; vx machine exec "$m" -- sync
           echo "source: started $(sql "$m" 'select pg_postmaster_start_time()'), rows $(sql "$m" 'select count(*) from customers')"
           t0=$(date +%s%3N)
           vx machine capture "$m" --name p > cap; cat cap; p=$(id pnt < cap); vx point wait "$p"
