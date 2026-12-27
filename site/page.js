@@ -16,9 +16,12 @@ const steps = [
     lines: [["changes nothing", "good big"], ["│ report: 12 months, best 2026-03", "out"]], said: "y", ms: 15 },
 ];
 const fresh = { copy: 0, wipe: 0, build: 0, drop: 0, move: 0, growing: 0 };
-const map = window.map = new DiskMap($("map"), ({ a, b, wide, high, spare }) => { document.querySelector(".map").style.marginBottom = `${-spare}px`; [["plateA", a], ["plateB", b]].forEach(([id, [x, y]]) => Object.assign($(id).style, { transform: `translate(${x - 5}px,${y - 5}px)`, width: `${wide + 9}px`, height: `${high + 9}px` })); });
+const map = window.map = new DiskMap($("map"), ({ a, b, wide, high, spare, over }) => { document.querySelector(".map").style.marginBottom = `${-spare}px`; [["plateA", a], ["plateB", b]].forEach(([id, [x, y]]) => Object.assign($(id).style, { transform: `translate(${x - 5}px,${y - over - 5}px)`, width: `${wide + 9}px`, height: `${high + 9}px` })); });
 let at = 0, open = false, run = 0, after = null;
 $("dots").replaceChildren(...steps.map(() => document.createElement("li")));
+const place = event => { const box = $("map").getBoundingClientRect(); return [event.clientX - box.left, event.clientY - box.top]; }, room = document.querySelector(".map");
+room.addEventListener("pointermove", event => { if (event.pointerType === "mouse") map.hover(...place(event)); });
+room.addEventListener("pointerleave", () => map.leave()); room.addEventListener("pointerdown", event => map.wave(...place(event)));
 const tags = (a, b) => { $("plateA").firstElementChild.textContent = a; if (b) $("plateB").firstElementChild.textContent = b; $("plateB").style.opacity = b ? 1 : 0; };
 const may = on => { open = on; $("no").disabled = $("yes").disabled = !on; };
 const offer = (text, then) => { $("next").hidden = !text; $("next").textContent = text; after = then; };
@@ -26,13 +29,14 @@ const offer = (text, then) => { $("next").hidden = !text; $("next").textContent 
 async function show(number) {
   const mine = ++run, step = steps[at = number], still = () => mine === run;
   may(false); offer(""); map.had = number > 1; map.set({ ...fresh, grown: number > 2 ? 1 : 0 });
-  $("why").textContent = step.why; $("cmd").textContent = step.cmd; $("result").replaceChildren(); $("ask").textContent = "Trying it in a copy";
+  $("plateB").classList.remove("lost"); $("why").textContent = step.why; $("cmd").textContent = step.cmd; $("result").replaceChildren(); $("ask").textContent = "Trying it in a copy";
   [...$("dots").children].forEach((it, n) => it.classList.toggle("done", n < number)); tags("your machine", "");
   await wait(number ? 250 : 900); if (!still()) return;
   tags("your machine", "a copy"); await map.to("copy", 1, 1100); if (!still()) return;
   await wait(250); if (!still()) return;
   if (step.change) await map.to(step.change, 1, step.change === "wipe" ? 1900 : 800); else await wait(500);
   if (!still()) return;
+  $("plateB").classList.toggle("lost", step.change === "wipe");
   if (step.change === "wipe") tags("your machine", "the copy: all 5,138 files gone");
   const rows = [line(`${step.failed ? "✗ it ran and failed" : "✓ it ran"} in a copy, ${step.took.toFixed(1)} s`, step.failed ? "bad" : "good"), ...step.lines.map(([text, kind]) => line(text, kind))];
   rows.forEach((row, n) => row.style.animationDelay = `${n * 70}ms`); $("result").replaceChildren(...rows);
@@ -48,7 +52,7 @@ async function answer(key) {
     await map.to("drop", 1, 700);
   } else {
     $("ask").textContent = step.said === "y" ? `Done. The agent goes on, ${step.ms} ms later.` : step.other;
-    tags(step.said === "y" ? "your machine" : "your machine, had you said yes", ""); await map.to("move", 1, 750);
+    tags(step.said === "y" ? "your machine" : "your machine, had you said yes", ""); await map.to("move", 1, 850); const { a, wide, high } = map.shape; if (mine === run) map.wave(a[0] + wide / 2, a[1] + high / 2);
   }
   if (mine !== run) return;
   if (key !== step.said) return offer(key === "y" ? "Go back and say no" : "Go back and say yes", () => show(at));
