@@ -110,6 +110,7 @@ class Terminal:
 
     def say(self, expression):
         """What the shell prints for an expression."""
+        self.read_quiet(0.1); self.seen = len(self.wrote)
         self.type(f"echo '<<'{expression}'>>'\r")
         self.until("133;C;"); self.until("<<")
         start = self.seen
@@ -220,7 +221,7 @@ class Test(unittest.TestCase):
         self.assertEqual(t.lines()[-1], "shop%")
         t.type("build\r"); t.until("133;C;"); t.until("built 2"); t.until("133;B;")
         t.run("echo edit"); t.until("built 3"); t.read_quiet(0.3)
-        t.type("\x1b[C"); t.read_quiet(0.3); t.type("\r")
+        t.type("\x1b[C"); t.read_quiet(0.3); t.seen = len(t.wrote); t.type("\r")
         waited = t.until("built 3"); t.until("133;B;"); t.read_quiet(0.3)
         print(f"\ntaken with the arrow, Enter to result: {waited * 1000:.0f} ms")
         self.assertLess(waited, 0.5)
@@ -281,7 +282,7 @@ class Test(unittest.TestCase):
     def test_4_a_guess_that_reaches_out_is_not_used(self):
         t = self.open(build="build() { sleep 0.4; python3 -c \"import socket; socket.create_connection(('1.1.1.1',443),1)\" 2>/dev/null"
                             " && r=reached || r=cut-off; n=$((n+1)); echo built $n $r; }")
-        t.ran_ahead(2)
+        t.happens("discard", 1)  # as its command ends: nothing is to be shown that a missing network made
         t.type("build\r")
         t.until("built 2 reached")
         self.assertEqual(t.count("switch"), 0, t.events())
