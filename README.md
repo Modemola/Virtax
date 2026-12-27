@@ -10,6 +10,11 @@ your machine changed in the meantime, the copy is thrown away and the command ru
 
 Because it is the machine that is copied, it works for commands that *change* things: a migration, a build, a restart.
 
+![The same work in a plain terminal and with Already](demo/already.gif)
+
+The keys and pauses are scripted (`demo/record.py`) and the same on both sides; machine, database and times are real.
+Watch `migrate.py` answer at once on the right, and also what follows it: see [what it does not do](#what-it-does-not-do).
+
 ## Two promises
 
 1. **Nothing is lost.** What you typed and what was on the screen carry over the switch.
@@ -32,6 +37,8 @@ name again to come back to the session.
 
 ## What it does not do
 
+- **The first heavy command after a switch is slower**, because the new machine still fetches its memory and disk as they
+  are touched. In the recording restoring the database takes 9.1 s then, against 3.7 s, which eats most of what was won.
 - It guesses one command, the one that followed the last one before. It guesses nothing it has not seen in the session.
 - A guess that needs the network runs only when you press Enter.
 - A command that asks for the time gives the time it was run ahead.
