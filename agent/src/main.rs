@@ -6,7 +6,8 @@
 //! - `hold ID`: freezes every process, compares with the baseline and answers `held ID same` or `held ID WHY`. Frozen
 //!   processes go on by themselves after a few seconds without a word, in case the one who asked is gone.
 //! - `release`: lets them go on. Answers `released`.
-//! - `condemn`: they never go on: another machine took this one's place. Answers `condemned`.
+//! - `condemn ID`: they never go on, unless told to: another machine takes this one's place. Answers `condemned ID yes`, or
+//!   `condemned ID no` when they are not held still, or went on in between.
 //! - `outside ID`: whether anything was sent out since that baseline, which may be one of the last few. Answers `outside ID no` or `outside ID WHY`.
 //! - `cost ID`: what the first write to a page costs here since the machine was copied. Answers `cost ID NANOSECONDS`.
 //! - `pages ID`: how many pages were given out so far, and how many there are. Answers `pages ID GIVEN ALL`.
@@ -32,13 +33,17 @@ fn say(line: &str) {
 }
 
 fn main() -> io::Result<()> {
+    // Before anything else is open.
+    processes::guard()?;
     let mut arguments = std::env::args().skip(1);
     let shell_pid_file = arguments.next().unwrap_or_else(|| "/.already/shell".to_owned());
     let root = arguments.next().unwrap_or_else(|| "/".to_owned());
     let mut watch = Watch::new(root.into(), shell_pid_file.into())?;
     let mut memory = memory::Memory::new();
     let mut frozen: Option<(processes::Frozen, Instant)> = None;
+    let mut condemned = false;
     let mut said = true;
+    let mut held_for = String::new();
     let mut looked = Instant::now();
     let mut input = Vec::new();
     say("ready");
@@ -65,6 +70,9 @@ fn main() -> io::Result<()> {
             // SAFETY: the buffer is valid for its length.
             let got = unsafe { libc::read(0, buffer.as_mut_ptr().cast(), buffer.len()) };
             if got <= 0 {
+                if condemned && let Some((held, _)) = frozen.take() {
+                    held.for_good();
+                }
                 return Ok(());
             }
             input.extend_from_slice(&buffer[..got as usize]);
@@ -75,26 +83,26 @@ fn main() -> io::Result<()> {
             let mut words = line.split_whitespace();
             match (words.next(), words.next()) {
                 (Some("mark"), Some(id)) => {
-                    frozen = None;
+                    (frozen, condemned) = (None, false);
                     watch.mark(id)?;
                     said = false;
                     say(&format!("marked {id}"));
                 }
                 (Some("hold"), Some(id)) => {
+                    held_for = id.to_owned();
                     let held = watch.freeze();
                     let why = watch.change(id, true).unwrap_or_else(|| "same".to_owned());
-                    frozen = Some((held, Instant::now()));
+                    (frozen, condemned) = (Some((held, Instant::now())), false);
                     say(&format!("held {id} {why}"));
                 }
                 (Some("release"), _) => {
-                    frozen = None;
+                    (frozen, condemned) = (None, false);
                     say("released");
                 }
-                (Some("condemn"), _) => {
-                    if let Some((held, _)) = frozen.take() {
-                        std::mem::forget(held);
-                    }
-                    say("condemned");
+                (Some("condemn"), Some(id)) => {
+                    let late = |(_, since): &(_, Instant)| since.elapsed() > FROZEN_MOST;
+                    condemned = held_for == id && frozen.as_ref().is_some_and(|it| !late(it));
+                    say(&format!("condemned {id} {}", if condemned { "yes" } else { "no" }));
                 }
                 (Some("outside"), Some(id)) => {
                     let why = watch.outside(id).unwrap_or_else(|| "no".to_owned());
@@ -108,7 +116,7 @@ fn main() -> io::Result<()> {
                 _ => say("what?"),
             }
         }
-        if frozen.as_ref().is_some_and(|(_, since)| since.elapsed() > FROZEN_MOST) {
+        if !condemned && frozen.as_ref().is_some_and(|(_, since)| since.elapsed() > FROZEN_MOST) {
             frozen = None;
         }
         if !said && frozen.is_none() && (wait[1].revents != 0 || looked.elapsed() >= LOOK_EVERY) {

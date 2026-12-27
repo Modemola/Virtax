@@ -28,6 +28,8 @@ pub enum Event {
     Changed(CopyId),
     /// The answer to [`Action::Hold`]: whether the original, now held still, is as it was at the copy's baseline.
     Held(CopyId, bool),
+    /// The answer to [`Action::Condemn`]: whether the original held still until now, and does for good.
+    Condemned(CopyId, bool),
     /// The answer to [`Action::AskCopy`]: whether the copy kept to itself.
     CopyKept(CopyId, bool),
     /// The answer to [`Action::Count`]: how many pages the original was given so far, of how many.
@@ -64,6 +66,8 @@ pub enum Action {
     Discard(CopyId, Why),
     /// Freeze the original and compare it with the copy's baseline.
     Hold(CopyId),
+    /// Have the original, held still, never go on, unless [`Action::Release`] comes.
+    Condemn(CopyId),
     /// Let the original go on.
     Release,
     /// Ask whether the copy tried to reach the outside.
@@ -140,6 +144,9 @@ struct Enter {
     held: bool,
     /// It held still unchanged, and the copy is asked. Only then does the copy's answer count.
     same: bool,
+    /// The copy may be used, and the original is asked never to go on. It is let go by itself after a while, in case this
+    /// program is gone: had this program only been slow, what the original did since would be lost.
+    condemned: bool,
 }
 
 const ENTER_WAITS: u64 = 1_000;
@@ -241,6 +248,7 @@ impl Brain {
                 }
             }
             Event::Held(id, same) => self.held(id, same),
+            Event::Condemned(id, still) => self.condemned(id, still),
             Event::CopyKept(id, kept) => self.copy_kept(id, kept),
             Event::Counted(given, all) => {
                 if let Some(before) = self.pages.replace(given)
@@ -357,6 +365,7 @@ impl Brain {
                     unshown: Vec::new(),
                     held: false,
                     same: false,
+                    condemned: false,
                 });
                 self.do_.push(Action::After(ENTER_WAITS, Timer::Enter(self.enters)));
                 return;
@@ -454,7 +463,9 @@ impl Brain {
         }
         if !self.is_first(id) || !same {
             self.pass(Why::Changed);
-        } else if let Some(enter) = &mut self.enter {
+        } else if let Some(enter) = &mut self.enter
+            && !enter.same
+        {
             enter.same = true;
             self.ask(id);
         }
@@ -487,6 +498,22 @@ impl Brain {
         }
         if !kept {
             self.pass(Why::Outside);
+            return;
+        }
+        if let Some(enter) = &mut self.enter
+            && !enter.condemned
+        {
+            enter.condemned = true;
+            self.do_.push(Action::Condemn(id));
+        }
+    }
+
+    fn condemned(&mut self, id: CopyId, still: bool) {
+        if !self.enter.as_ref().is_some_and(|enter| enter.condemned) {
+            return;
+        }
+        if !self.is_first(id) || !still {
+            self.pass(Why::Changed);
             return;
         }
         let (Some(guess), Some(enter)) = (self.chain.pop_front(), self.enter.take()) else {

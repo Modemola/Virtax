@@ -336,6 +336,154 @@ class Test(unittest.TestCase):
         t.type("build\r"); t.until("built 5"); t.until("133;B;")
         self.assertEqual(t.count("switch"), switches + 1, t.events())
 
+    def made(self):
+        """What there is of this session but the machine it began in: machines, points, disks."""
+        of = f"{self.machine}-already-"
+        return {kind: [line.split()[0] for line in vx(kind, "list").splitlines() if of in line] for kind in ("machine", "point", "disk")}
+
+    def leaves_nothing(self, t):
+        """In the end there is only the machine the session is in, with the point it came from."""
+        now = self.now() if os.path.exists(f"{self.state}/already/{self.machine}") else self.machine
+        end = time.monotonic() + 25
+        while time.monotonic() < end:
+            made = self.made()
+            if made["machine"] == [now] * (now != self.machine) and len(made["point"]) <= (now != self.machine) and len(made["disk"]) <= (now != self.machine):
+                break
+            t.read(0.5)
+        else:
+            self.fail(f"in {now}, left: {made}\n{t.events()}")
+        return now
+
+    def stopped_at(self, step, moved):
+        """The program is killed at a step of making a copy or of a switch. `moved` says whether the command counts as
+        run by then: it has run once if so, and not at all if not."""
+        os.environ["ALREADY_STOP_AT"] = step
+        try:
+            t = self.open()
+            t.ran_ahead(2.5)
+            t.type("build\r")
+            while t.read(15):
+                pass
+        except (AssertionError, OSError):
+            pass  # it may be gone before the session is as far
+        finally:
+            del os.environ["ALREADY_STOP_AT"]
+        t = self.terminal
+        self.assertEqual(os.WTERMSIG(os.waitpid(t.pid, 0)[1]), signal.SIGKILL)
+        secret, shell = t.secret, t.shell
+        os.environ["ALREADY_NEVER"] = "1"  # so that what is there afterwards is only what was left
+        self.addCleanup(os.environ.pop, "ALREADY_NEVER", None)
+        self.terminal = t = Terminal(self.machine, self.state)
+        t.until("built 1", 30); t.read_quiet(1.5)
+        t.type("\x15")
+        ran = 1 + moved
+        self.assertEqual(t.say("$secret $$ $n"), f"{secret} {shell} {ran}")
+        self.assertEqual(t.say('"$(cat built)"'), "\n".join(f"built {n}" for n in range(1, ran + 1)))
+        self.assertRegex(t.say('"$(jobs)"'), r"Running +sleep 1000")
+        now = self.leaves_nothing(t)
+        self.assertEqual(now != self.machine, moved)
+        if moved:
+            end = time.monotonic() + 15
+            while "stopped" not in (began := vx("machine", "get", self.machine)) and time.monotonic() < end:
+                t.read(0.3)
+            self.assertIn("stopped", began)
+            got = vx("machine", "get", now)
+            self.assertIn("shop", got)
+            reach = "python3 -c \"import socket; socket.create_connection(('1.1.1.1',443),5); print('reached')\""
+            self.assertEqual(t.say(f"\"$({reach})\""), "reached")
+        t.run("build")
+        self.assertEqual(t.say("$n"), str(ran + 1))
+
+    def test_k1_killed_with_a_point_made(self):
+        self.stopped_at("point", False)
+
+    def test_k2_killed_with_a_disk_made(self):
+        self.stopped_at("disk", False)
+
+    def test_k3_killed_with_a_copy_made(self):
+        self.stopped_at("made", False)
+
+    def test_k4_killed_while_the_machine_is_held(self):
+        self.stopped_at("held", False)
+
+    def test_k5_killed_just_before_the_session_moves(self):
+        self.stopped_at("condemned", False)
+
+    def test_k6_killed_just_after_the_session_moved(self):
+        self.stopped_at("settled", True)
+
+    def test_k7_killed_before_the_copy_is_labelled(self):
+        self.stopped_at("open", True)
+
+    def test_k8_killed_before_the_copy_has_its_names(self):
+        self.stopped_at("labelled", True)
+
+    def test_k9_killed_before_the_machine_before_it_is_stopped(self):
+        self.stopped_at("named", True)
+
+    def test_l1_held_up_for_longer_than_the_machine_holds_still(self):
+        os.environ["ALREADY_STOP_AT"] = "held:pause"
+        self.addCleanup(os.environ.pop, "ALREADY_STOP_AT", None)
+        t = self.open(); t.ran_ahead(2.5)
+        t.type("build\r"); t.read_quiet(1)
+        # As a laptop put to sleep: the machine goes on by itself, and something is written there.
+        time.sleep(5)
+        vx("machine", "exec", self.machine, "--", "sh", "-c", "echo mine > /root/meanwhile")
+        os.kill(t.pid, signal.SIGCONT)
+        t.until("built 2"); t.until("133;B;"); t.until("\x07")
+        self.assertEqual(t.count("switch"), 0, t.events())
+        self.assertEqual(t.say('"$(cat meanwhile built)"'), "mine\nbuilt 1\nbuilt 2")
+
+    def test_l2_the_copy_ends(self):
+        t = self.open(); t.ran_ahead(2.5)
+        for copy in self.made()["machine"]:
+            vx("machine", "stop", copy, "--force", check=False)
+        t.type("build\r"); t.until("built 2"); t.until("133;B;"); t.until("\x07")
+        self.assertEqual(t.count("switch"), 0, t.events())
+        self.assertEqual(t.say("$secret $n"), f"{t.secret} 2")
+        self.assertEqual(t.say('"$(cat built)"'), "built 1\nbuilt 2")
+
+    def test_l3_the_agent_is_killed(self):
+        t = self.open(); t.ran_ahead(2.5)
+        vx("machine", "exec", self.machine, "--", "python3", "-c",
+           "import os, glob\nagents = [int(path.split('/')[2]) for path in glob.glob('/proc/[0-9]*/cmdline') if open(path).read().startswith('/.already/agent')]\n"
+           "parents = {int(open(f'/proc/{pid}/stat').read().rsplit(')')[1].split()[1]) for pid in agents}\n"
+           "[os.kill(pid, 9) for pid in agents if pid in parents]")  # not the guard, which is its child
+        t.happens("agent lost", 1)
+        took = time.monotonic()
+        t.type("build\r"); t.until("built 2"); t.until("133;B;"); t.until("\x07")
+        self.assertLess(time.monotonic() - took, 5)
+        self.assertEqual(t.count("switch"), 0, t.events())
+        self.assertEqual(t.say("$secret $n"), f"{t.secret} 2")
+
+    def test_l4_killed_at_any_moment_around_enter(self):
+        t = self.open()
+        ran = 1
+        for number in range(6):
+            # So that the guess is the same each time, whatever was asked here in between.
+            for _ in range(2):
+                t.run("echo edit"); t.run("build", think=3); ran += 1
+            t.run("echo edit"); t.ran_ahead(2.5)
+            t.type("build\r"); t.read(0) ; time.sleep(number * 0.012)
+            os.kill(t.pid, signal.SIGKILL); os.waitpid(t.pid, 0)
+            secret = t.secret
+            self.terminal = t = Terminal(self.machine, self.state)
+            t.secret = secret
+            t.until("133;B;", 30); t.read_quiet(1.5)
+            t.type("\x15"); t.read_quiet(2.5)
+            said = t.say("$secret $n").split()
+            self.assertEqual(said[0], secret)
+            n = int(said[1])
+            self.assertIn(n, (ran, ran + 1))
+            print(f"\nkilled {number * 12} ms after Enter: the command had run {n - ran} times", flush=True)
+            ran = n
+            self.assertEqual(t.say('"$(cat built)"').splitlines(), [f"built {i}" for i in range(1, ran + 1)])
+        os.environ["ALREADY_NEVER"] = "1"; self.addCleanup(os.environ.pop, "ALREADY_NEVER", None)
+        os.kill(t.pid, signal.SIGKILL); os.waitpid(t.pid, 0)
+        self.terminal = t = Terminal(self.machine, self.state)
+        t.until("133;B;", 30)
+        self.leaves_nothing(t)
+
     def test_8_a_write_at_the_very_moment_of_enter_is_never_lost(self):
         """Something in the background writes a stamp, to the screen and to a file, at about the time of Enter. A copy
         has the same thing running and writes a stamp of its own, so a stamp seen on the screen that is not in the file

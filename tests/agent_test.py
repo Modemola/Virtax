@@ -8,10 +8,11 @@ INSIDE = "ALREADY_INSIDE"
 
 
 class Agent:
-    def __init__(self, binary, root, shell):
+    def __init__(self, binary, root, shell, alarm=0):
         pid_file = tempfile.NamedTemporaryFile("w", delete=False)
         pid_file.write(str(shell)); pid_file.close()
-        self.process = subprocess.Popen([binary, pid_file.name, root], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.process = subprocess.Popen([binary, pid_file.name, root], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        preexec_fn=lambda: signal.alarm(alarm))
         self.held = b""
         assert self.read() == "ready"
 
@@ -26,7 +27,7 @@ class Agent:
 
     def ask(self, line):
         self.process.stdin.write((line + "\n").encode()); self.process.stdin.flush()
-        answer = {"mark": "marked", "outside": "outside", "cost": "cost", "pages": "pages"}[line.split()[0]]
+        answer = {"mark": "marked", "outside": "outside", "cost": "cost", "pages": "pages", "condemn": "condemned"}[line.split()[0]]
         while (said := self.read()) and not said.startswith(answer):
             pass  # a change it spoke of before it read the order
         return said
@@ -65,6 +66,44 @@ class Test(unittest.TestCase):
             pass
         self.assertEqual(self.agent.read(), "released")
         return said
+
+    def counting(self):
+        """A process that counts in a file, and how to see whether it goes on."""
+        self.child("n = 0\nwhile True:\n    n += 1; open(D + '/n', 'w').write(str(n)); time.sleep(0.01)")
+        def goes_on():
+            # A write caught halfway leaves nothing to read.
+            before = os.stat(f"{self.dir}/n").st_mtime_ns; time.sleep(0.2)
+            return os.stat(f"{self.dir}/n").st_mtime_ns != before
+        self.assertTrue(goes_on())
+        return goes_on
+
+    def test_condemned_is_only_what_held_still_until_then(self):
+        self.start()
+        self.assertEqual(self.agent.ask("condemn 1"), "condemned 1 no")
+        write = lambda text: (self.agent.process.stdin.write(text.encode()), self.agent.process.stdin.flush())
+        write("hold 1\ncondemn 2\ncondemn 1\nrelease\ncondemn 1\n")
+        self.assertEqual([self.agent.read() for _ in range(5)],
+                         ["held 1 same", "condemned 2 no", "condemned 1 yes", "released", "condemned 1 no"])
+        # Held, and no word for longer than it holds still: this process goes on by itself, and it is too late.
+        began = time.monotonic()
+        write("hold 1\n"); self.assertEqual(self.agent.read(), "held 1 same")
+        time.sleep(0.05)
+        while time.monotonic() - began < 5.1:
+            time.sleep(0.05)
+        self.assertEqual(self.agent.ask("condemn 1"), "condemned 1 no")
+
+    def test_a_killed_agent_leaves_nothing_held(self):
+        for orders in (b"hold 1\n", b"hold 1\ncondemn 1\n"):
+            goes_on = self.counting()
+            # It holds this process too, so the kernel is to kill it: an alarm set before it starts stays set.
+            self.agent = Agent(sys.argv[1], self.dir, os.getpid(), alarm=2)
+            self.assertEqual(self.agent.ask("mark 1"), "marked 1")
+            began = time.monotonic()
+            self.agent.process.stdin.write(orders); self.agent.process.stdin.flush()
+            self.agent.process.wait(10)
+            self.assertEqual(self.agent.process.returncode, -signal.SIGALRM)
+            self.assertLess(time.monotonic() - began, 3)
+            self.assertTrue(goes_on())
 
     def test_an_older_baseline_still_answers_for_what_was_sent(self):
         self.start()

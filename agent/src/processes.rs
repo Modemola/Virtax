@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Process {
@@ -48,16 +50,100 @@ fn one(pid: i32) -> Option<Process> {
     })
 }
 
-/// Processes held still; they go on when this is dropped.
+/// The process that lets the others go on when this one is killed, and where it is told of them.
+static GUARD: AtomicI32 = AtomicI32::new(0);
+static TOLD: AtomicI32 = AtomicI32::new(-1);
+/// As many as it has room for.
+const GUARDED: usize = 32768;
+
+/// Starts it. To be called while there is a single thread.
+pub fn guard() -> io::Result<()> {
+    let mut ends = [0_i32; 2];
+    // SAFETY: room for two descriptors.
+    if unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: there is a single thread, so the child may go on as any program.
+    match unsafe { libc::fork() } {
+        -1 => Err(io::Error::last_os_error()),
+        0 => {
+            // SAFETY: plain calls. It holds nothing of the one it guards, whose end must be seen by who reads it.
+            unsafe {
+                libc::setsid();
+                for fd in 0..256 {
+                    if fd != ends[0] {
+                        libc::close(fd);
+                    }
+                }
+            }
+            watch_over(ends[0])
+        }
+        child => {
+            // SAFETY: its own end, no longer of use here.
+            unsafe { libc::close(ends[0]) };
+            GUARD.store(child, Ordering::Relaxed);
+            TOLD.store(ends[1], Ordering::Relaxed);
+            Ok(())
+        }
+    }
+}
+
+pub fn is_guard(pid: i32) -> bool {
+    pid == GUARD.load(Ordering::Relaxed)
+}
+
+/// Reads numbers of processes held still, 0 for "none any more", until the writer is gone.
+fn watch_over(from: i32) -> ! {
+    let mut held: Vec<i32> = Vec::with_capacity(GUARDED);
+    let mut number = [0_u8; 4];
+    loop {
+        // SAFETY: the buffer is valid for its length; so short a message comes whole.
+        let got = unsafe { libc::read(from, number.as_mut_ptr().cast(), number.len()) };
+        if got < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        if got != number.len() as isize {
+            break;
+        }
+        match i32::from_ne_bytes(number) {
+            0 => held.clear(),
+            pid if held.len() < GUARDED => held.push(pid),
+            _ => {}
+        }
+    }
+    go_on(&held);
+    std::process::exit(0)
+}
+
+fn tell_guard(pid: i32) {
+    let number = pid.to_ne_bytes();
+    // SAFETY: the buffer is valid for its length. Without a guard there is nobody to tell.
+    unsafe { libc::write(TOLD.load(Ordering::Relaxed), number.as_ptr().cast(), number.len()) };
+}
+
+fn go_on(held: &[i32]) {
+    // The shell was stopped first and goes on last, so that it does not see its children stop.
+    for pid in held.iter().rev() {
+        // SAFETY: a plain signal.
+        unsafe { libc::kill(*pid, libc::SIGCONT) };
+    }
+}
+
+/// Processes held still; they go on when this is dropped, or this program ends.
 pub struct Frozen(Vec<i32>);
+
+impl Frozen {
+    /// They never go on.
+    pub fn for_good(self) {
+        tell_guard(0);
+        std::mem::forget(self);
+    }
+}
 
 impl Drop for Frozen {
     fn drop(&mut self) {
-        // The shell was stopped first and goes on last, so that it does not see its children stop.
-        for pid in self.0.iter().rev() {
-            // SAFETY: a plain signal.
-            unsafe { libc::kill(*pid, libc::SIGCONT) };
-        }
+        go_on(&self.0);
+        tell_guard(0);
     }
 }
 
@@ -67,12 +153,14 @@ pub fn freeze(first: Option<i32>) -> Frozen {
     let own = std::process::id() as i32;
     let mut frozen = Frozen(Vec::new());
     let mut stop = |pid: i32| {
+        // Told first: a kill in between must not leave one behind.
+        tell_guard(pid);
         // SAFETY: a plain signal.
         if unsafe { libc::kill(pid, libc::SIGSTOP) } == 0 {
             frozen.0.push(pid);
         }
     };
-    let ours = |pid: i32, it: &Process| pid == 1 || pid == own || it.kernel;
+    let ours = |pid: i32, it: &Process| pid == 1 || pid == own || is_guard(pid) || it.kernel;
     if let Some(first) = first {
         stop(first);
     }
