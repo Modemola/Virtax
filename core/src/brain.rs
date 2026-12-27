@@ -129,7 +129,10 @@ struct Enter {
 
 const ENTER_WAITS: u64 = 1_000;
 const QUIET_LEAST: u64 = 300;
-const QUIET_MOST: u64 = 10_000;
+const QUIET_MOST: u64 = 60_000;
+/// From here on the machine is taken for one that does not rest, and is not copied at once at a new prompt either: a copy
+/// that is thrown away still slows down what the person does next.
+const RESTLESS: u64 = 1_200;
 const KEPT_MOST: usize = 8 << 20;
 const PASTE: &[u8] = b"\x1b[200~";
 const PASTED: &[u8] = b"\x1b[201~";
@@ -269,14 +272,17 @@ impl Brain {
                 Piece::Mark(Mark::Prompt(prompt)) if prompt != self.prompt => {
                     self.prompt = prompt;
                     self.fresh = true;
-                    self.quiet = 0;
                     if let Some(ran) = self.ran.take() {
                         self.history.took(self.now.saturating_sub(ran));
                     }
                     if self.chain.front().is_some_and(|guess| guess.prompt != prompt) {
                         self.discard_all(Why::OtherCommand);
                     }
-                    self.extend();
+                    if self.quiet < RESTLESS || !self.chain.is_empty() {
+                        self.extend();
+                    } else {
+                        self.do_.push(Action::After(self.quiet, Timer::Quiet(prompt)));
+                    }
                 }
                 Piece::Mark(Mark::Start(_)) => self.fresh = false,
                 Piece::Mark(Mark::Line(prompt, line)) => self.line(prompt, line),
@@ -293,7 +299,13 @@ impl Brain {
         enter.line = Some((prompt, line.clone()));
         match self.chain.front() {
             None => self.pass(Why::OtherCommand),
-            Some(guess) if guess.prompt != prompt || guess.line != line => self.pass(Why::OtherCommand),
+            Some(guess) if guess.prompt != prompt || guess.line != line => {
+                // A copy that ran lasted until an Enter: the machine rests.
+                if guess.stage == Stage::Running {
+                    self.quiet = 0;
+                }
+                self.pass(Why::OtherCommand);
+            }
             Some(guess) if guess.stage != Stage::Running => self.pass(Why::TooLate),
             Some(guess) => {
                 enter.held = true;
@@ -327,6 +339,7 @@ impl Brain {
         };
         self.do_.push(Action::Adopt(id));
         self.original = id;
+        self.quiet = 0;
         self.history.add(&guess.line);
         match guess.ended {
             Some(ended) => {

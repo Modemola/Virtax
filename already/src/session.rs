@@ -53,8 +53,8 @@ struct Session {
     place: PathBuf,
     now: World,
     copies: HashMap<CopyId, World>,
-    /// Copies being made, and which machine each is of.
-    making: HashMap<CopyId, WorldId>,
+    /// Which machine each wanted copy is of.
+    of: HashMap<CopyId, WorldId>,
     /// How many are being made, those no longer wanted too.
     made_yet: usize,
     runs: HashMap<CopyId, Run>,
@@ -87,7 +87,7 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
         place,
         now,
         copies: HashMap::new(),
-        making: HashMap::new(),
+        of: HashMap::new(),
         made_yet: 0,
         runs: HashMap::new(),
         // For comparing: the same terminal, that never guesses.
@@ -202,7 +202,7 @@ impl Session {
         );
         match what {
             // The baseline is taken in the machine to be copied.
-            "marked" if self.making.get(&id) == Some(&from) => {
+            "marked" if self.of.get(&id) == Some(&from) => {
                 let name = format!("{}-already-{id}", self.began);
                 let copy = self.world(from)?.copy(&self.client, id, name, &self.heard);
                 let made = self.made.clone();
@@ -212,8 +212,9 @@ impl Session {
                 });
                 None
             }
-            // Said by the machine that was copied: the one the person is in, or a copy itself.
-            "changed" => {
+            // Only what was copied is heard: the one the person is in, or a copy. The copy made of it has the same agent
+            // with the same baseline, and says so of itself as soon as the guess runs there.
+            "changed" if self.of.get(&id) == Some(&from) => {
                 self.note("changed", &format!(",\"copy\":{id},\"why\":{why:?}"));
                 Some(Event::Changed(id))
             }
@@ -238,7 +239,7 @@ impl Session {
 
     async fn made(&mut self, id: CopyId, made: Result<World, Failed>) -> Option<Event> {
         self.made_yet -= 1;
-        let wanted = self.making.remove(&id).is_some();
+        let wanted = self.of.contains_key(&id);
         match made {
             Ok(copy) if wanted => {
                 self.note("copied", &format!(",\"copy\":{id}"));
@@ -277,7 +278,7 @@ impl Session {
             Action::Fork { .. } if self.blind => {}
             Action::Fork { copy, of } => {
                 self.note("copy", &format!(",\"copy\":{copy},\"of\":{of}"));
-                self.making.insert(copy, of);
+                self.of.insert(copy, of);
                 if let Some(world) = self.world(of) {
                     world.agent(format!("mark {copy}")).await;
                 }
@@ -300,7 +301,7 @@ impl Session {
             Action::Discard(id, why) => {
                 self.refused += 1;
                 self.note("discard", &format!(",\"copy\":{id},\"why\":\"{why:?}\""));
-                self.making.remove(&id);
+                self.of.remove(&id);
                 self.runs.remove(&id);
                 if let Some(copy) = self.copies.remove(&id) {
                     self.clear(copy);
@@ -327,6 +328,7 @@ impl Session {
 
     async fn adopt(&mut self, id: CopyId) -> Result<(), Failed> {
         let copy = self.copies.remove(&id).ok_or("the copy is gone")?;
+        self.of.remove(&id);
         // From here on the session is there, whatever happens to this program.
         settle(&self.place, copy.machine.id.as_ref())?;
         let old = std::mem::replace(&mut self.now, copy);

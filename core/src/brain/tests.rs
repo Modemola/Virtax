@@ -152,6 +152,32 @@ fn a_change_before_enter_makes_a_new_copy_once_it_is_quiet() {
 }
 
 #[test]
+fn a_machine_that_never_rests_is_left_alone_at_new_prompts_too() {
+    let mut brain = running();
+    let mut copy = 1;
+    for quiet in [300, 600, 1200] {
+        let changed = brain.on(Event::Changed(copy));
+        assert!(changed.contains(&Action::After(quiet, Timer::Quiet(4))));
+        copy += 1;
+        assert_eq!(brain.on(Event::Timer(Timer::Quiet(4))).len(), 1);
+    }
+    let _ = brain.on(Event::Changed(copy));
+    for (n, line) in [(4, "test"), (5, "edit")] {
+        let _ = brain.on(typed(&format!("{line}\r")));
+        let _ = brain.on(shown(&says(n, line)));
+        brain.at(n * 1000);
+        let next = brain.on(prompt(n + 1));
+        assert!(!next.iter().any(|a| matches!(a, Action::Fork { .. })), "{next:?}");
+        assert!(next.contains(&Action::After(2400, Timer::Quiet(n + 1))));
+    }
+    // Once a copy lasts, all is as before.
+    assert!(matches!(
+        brain.on(Event::Timer(Timer::Quiet(6)))[0],
+        Action::Fork { .. }
+    ));
+}
+
+#[test]
 fn silence_never_blocks_an_enter() {
     let mut brain = running();
     let _ = brain.on(typed("test\r"));
