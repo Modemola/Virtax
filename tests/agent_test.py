@@ -2,7 +2,7 @@
 
     python3 tests/agent_test.py target/x86_64-unknown-linux-musl/release/already-agent
 """
-import fcntl, os, select, signal, socket, struct, subprocess, sys, tempfile, time, unittest, warnings
+import ctypes, fcntl, os, select, signal, socket, struct, subprocess, sys, tempfile, time, unittest, warnings
 
 INSIDE = "ALREADY_INSIDE"
 
@@ -82,6 +82,30 @@ class Test(unittest.TestCase):
         after = int(self.agent.ask("pages 0").split()[2])
         self.assertGreaterEqual(after - before, (64 << 20) // 4096 // 512)  # huge pages may serve many at once
         self.assertGreater(whole, 10_000)
+
+    def test_a_large_file_that_was_written_leaves_memory_before_a_copy_and_stays_whole(self):
+        def cached(path):
+            with open(path, "rb") as file:
+                size = os.fstat(file.fileno()).st_size
+                there = (ctypes.c_ubyte * (size // 4096))()
+                libc = ctypes.CDLL(None, use_errno=True)
+                libc.mmap.restype = ctypes.c_void_p
+                libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t] + [ctypes.c_int] * 3 + [ctypes.c_long]
+                address = libc.mmap(None, size, 1, 1, file.fileno(), 0)
+                libc.mincore(ctypes.c_void_p(address), ctypes.c_size_t(size), there)
+                return sum(byte & 1 for byte in there) / len(there)
+        for name in ("read", "written"):
+            with open(f"{self.dir}/{name}", "wb") as file:
+                file.write(b"old " * (1 << 20)); file.flush(); os.fsync(file.fileno())
+        self.start()
+        with open(f"{self.dir}/written", "r+b") as file:
+            file.write(b"new "); file.flush(); os.fsync(file.fileno())
+        self.assertGreater(cached(f"{self.dir}/written"), 0.9)
+        self.assertEqual(self.agent.ask("mark 2"), "marked 2")
+        self.assertLess(cached(f"{self.dir}/written"), 0.1)
+        self.assertGreater(cached(f"{self.dir}/read"), 0.9)
+        self.assertEqual(self.hold("2"), "held 2 same")
+        self.assertEqual(open(f"{self.dir}/written", "rb").read(), b"new " + b"old " * ((1 << 20) - 1))
 
     def test_a_quiet_machine_is_the_same(self):
         self.child("while True: time.sleep(0.01)")  # it runs, but does nothing anyone could see

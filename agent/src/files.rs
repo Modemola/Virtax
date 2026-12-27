@@ -1,12 +1,13 @@
 //! Changes to files, by inotify on every directory. Writes through a shared mapping make no event: the processes'
 //! own counters tell of those.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fs;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 const EVENTS: u32 = libc::IN_MODIFY
@@ -25,11 +26,16 @@ const NOT: [&str; 4] = ["proc", "sys", "dev", ".already"];
 /// each copy as it starts, so it tells nothing of what the person's programs do.
 const VIRTAX: [&str; 3] = ["hostname.virtax", "hosts.virtax", ".resolv.conf.virtax"];
 
+const WRITTEN_MOST: usize = 4096;
+const LARGE: u64 = 1 << 20;
+
 pub struct Files {
     fd: OwnedFd,
     root: PathBuf,
     etc: PathBuf,
     names: HashMap<i32, PathBuf>,
+    /// Files that were written to, for [`Files::let_go`].
+    written: HashSet<PathBuf>,
     /// A directory could not be watched, so nothing can be promised.
     blind: Option<String>,
 }
@@ -50,6 +56,7 @@ impl Files {
             etc: root.join("etc"),
             root,
             names: HashMap::new(),
+            written: HashSet::new(),
             blind: None,
         };
         files.watch_under(files.root.clone());
@@ -96,6 +103,25 @@ impl Files {
         true
     }
 
+    /// Has the kernel forget what it keeps in memory of the larger files that were written to; the disk has it. To be done
+    /// before the machine is copied: a program that writes to such a file again runs several times slower in both machines when its
+    /// old pages are shared, and at its usual pace when they are gone (`spike/slowdown.py`).
+    pub fn let_go(&mut self) {
+        self.written.retain(|path| {
+            let mut open = fs::OpenOptions::new();
+            // Never waits, for a pipe, and never follows a link.
+            open.read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+            let Ok(file) = open.open(path) else {
+                return false;
+            };
+            if file.metadata().is_ok_and(|it| it.is_file() && it.len() >= LARGE) {
+                // SAFETY: a valid descriptor. What has not reached the disk yet stays.
+                unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+            }
+            true
+        });
+    }
+
     /// Reads all events there are; the first, in words. New directories are watched from here on.
     pub fn changed(&mut self) -> Option<String> {
         let mut first = None;
@@ -140,6 +166,9 @@ impl Files {
                     continue;
                 }
                 first.get_or_insert_with(|| format!("file {}", path.display()));
+                if mask & libc::IN_MODIFY != 0 && self.written.len() < WRITTEN_MOST {
+                    self.written.insert(path.clone());
+                }
                 if mask & libc::IN_ISDIR != 0 && mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 {
                     self.watch_under(path);
                 }

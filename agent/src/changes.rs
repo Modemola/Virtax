@@ -49,6 +49,7 @@ impl Watch {
 
     pub fn mark(&mut self, id: &str) -> io::Result<()> {
         let _ = self.files.changed();
+        self.files.let_go();
         self.id = id.to_owned();
         self.change = None;
         self.processes = self.look();
