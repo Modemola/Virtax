@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Already, try it</title>
+<meta name="claude:search" content="Interactive demo of Already, a terminal that runs a command in a copy of a running machine first. A disk map of 5,138 blocks splits in two, the copy is wiped by an agent's script, and the visitor answers yes or no. Also has a typing demo, a timed race and a crash test. Bold blue, with yellow and red blocks.">
+<meta name="description" content="An AI agent's command runs in a copy of the machine first. You see what it did, then say yes or no.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preload" href="fonts/unbounded.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="field band top">
+  <b>Already</b>
+  <nav><a href="#typing">Your typing</a><a href="#killed">Crash test</a><a href="#run">Run it</a><a href="https://github.com/Modemola/Virtax">Code</a></nav>
+</header>
+
+<main>
+<section class="field band stage" id="stage" aria-label="An agent's command, tried in a copy">
+  <h1>See what a command does before it does it</h1>
+  <div class="map">
+    <canvas id="map" aria-hidden="true"></canvas>
+    <div class="plate" id="plateA"><p></p></div>
+    <div class="plate" id="plateB"><p></p></div>
+  </div>
+  <div class="pane">
+    <div class="says">
+      <p class="why" id="why">Clean up old build files using clean.sh.</p>
+      <p class="cmd"><span>agent wants to run</span> <code id="cmd">cd /shop &amp;&amp; ./clean.sh</code></p>
+      <div id="result" aria-live="polite"></div>
+    </div>
+    <div class="ask">
+      <p id="ask">Trying it in a copy</p>
+      <div class="keys"><button id="no" disabled>No <kbd>n</kbd></button><button id="yes" disabled>Yes <kbd>y</kbd></button></div>
+      <button id="next" class="quiet" hidden></button>
+      <ol id="dots" aria-label="Steps"></ol>
+    </div>
+  </div>
+  <p class="note">Each block is a file: these are the 5,138 that the script removed. Replayed from a recorded run of a real model (Qwen3 8B) that chose its own commands. We planted the trap in clean.sh. Waiting is shortened.</p>
+</section>
+
+<section class="band" id="typing">
+  <div class="two">
+    <div>
+      <h2>It works for your own typing, too</h2>
+      <p>In grey is the command Already expects next, with its result: it has run in a copy before you typed anything. Press Enter and it is done.</p>
+      <p>Or let something change first. The guess is thrown away and the command runs as in any terminal.</p>
+      <div class="row"><button id="order">Let a big order come in</button><button id="enter" class="main">Press Enter</button></div>
+    </div>
+    <div class="term" id="term" aria-live="polite"></div>
+  </div>
+</section>
+
+<section class="band tint" id="race">
+  <h2>The same six commands, waited for and not</h2>
+  <p>Restore a database, migrate it, run a report, twice over. Red is time spent waiting. A kind case: the commands follow each other quickly.</p>
+  <div id="lanes"></div>
+  <div class="row"><button id="play">Replay the race</button><span id="clock" class="soft"></span></div>
+</section>
+
+<section class="band" id="killed">
+  <h2>Kill it halfway</h2>
+  <p>Moving your session to the copy takes nine steps. Our tests kill Already at each of them, on a real cluster. Pick one.</p>
+  <div class="steps" id="steps"></div>
+  <p id="fate" aria-live="polite"></p>
+</section>
+
+<section class="field band" id="saves">
+  <h2>Whole sessions, wrong guesses included</h2>
+  <div id="bars"></div>
+  <p class="note">Waiting saved against a plain terminal, over twelve runs of each on GitHub's test machines. Looking around: four runs, 4% less to 3% more, which is noise.</p>
+</section>
+
+<section class="band" id="run">
+  <h2>Run it on your cluster</h2>
+  <p>You need a virtax cluster, <code>vx</code>, and Linux on x86-64.</p>
+  <div class="code"><pre id="code">curl -fsSL https://raw.githubusercontent.com/Modemola/Virtax/main/install.sh | sh
+already ask shop                          # you, in a terminal
+claude mcp add shop -- already mcp shop   # your agent, any that speaks MCP</pre><button id="copy">Copy</button></div>
+  <div class="two facts">
+    <p><b>What it cannot do.</b> A copy has no network, so a command that needs it is flagged, and a yes runs it in the machine itself. It shows files and processes, not what a program changes only in its own memory.</p>
+    <p><b>How it works.</b> Capture the running machine, start a copy with no network, rejoin the same shell in it. On a yes, freeze the original, compare, and move. <a href="https://github.com/Modemola/Virtax/blob/main/docs/PLAN.md">Read the design</a></p>
+  </div>
+</section>
+</main>
+<footer class="band tint"><p>Already is open source under Apache 2.0, made for the virtax Holiday Hackathon. <a href="https://github.com/Modemola/Virtax">github.com/Modemola/Virtax</a></p></footer>
+<noscript><p class="band">The demo needs JavaScript. The README on GitHub shows the same in pictures.</p></noscript>
+<script src="map.js"></script>
+<script src="page.js"></script>
+</body>
+</html>
