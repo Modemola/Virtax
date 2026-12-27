@@ -12,6 +12,8 @@ pub struct History {
     lines: Vec<Given>,
     /// Lines that need the network, which a copy has not, and how many commands long they are not tried again.
     reaching: HashMap<String, usize>,
+    /// What the first write to a page costs in a machine that was copied, in milliseconds, once known.
+    page_costs: Option<f64>,
 }
 
 struct Given {
@@ -21,6 +23,8 @@ struct Given {
     /// From the prompt to its Enter, in milliseconds, when known.
     pause: Option<u64>,
     ran: Option<Ran>,
+    /// How many pages of memory it was given.
+    pages: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +77,21 @@ impl History {
             secret,
             pause,
             ran: None,
+            pages: None,
         });
+    }
+
+    /// How many pages of memory the line given last took, of a machine that has so many.
+    pub fn pages(&mut self, given: u64, all: u64) {
+        if let Some(last) = self.lines.last_mut() {
+            // A page it gave back and was given again is paid for once.
+            last.pages = Some(given.min(all));
+        }
+    }
+
+    /// What the first write to a page costs in a copy here, in nanoseconds.
+    pub fn page_costs(&mut self, nanoseconds: u64) {
+        self.page_costs = Some(nanoseconds as f64 / 1e6);
     }
 
     /// A copy found that this line needs the network.
@@ -93,7 +111,9 @@ impl History {
     /// All of it, to be kept for the next session: a line for each command.
     #[must_use]
     pub fn write(&self) -> String {
-        let mut out = String::new();
+        let mut out = self
+            .page_costs
+            .map_or_else(String::new, |it| format!("page {:.0}\n", it * 1e6));
         for given in self
             .lines
             .iter()
@@ -106,7 +126,8 @@ impl History {
                 Some(Ran::Ahead(it)) => ("ahead", it),
                 Some(Ran::Slowed(it)) => ("slowed", it),
             };
-            out += &format!("{pause} {how} {took} {}\n", given.line);
+            let pages = given.pages.map_or("-".to_owned(), |it| it.to_string());
+            out += &format!("{pause} {how} {took} {pages} {}\n", given.line);
         }
         out
     }
@@ -116,10 +137,17 @@ impl History {
     pub fn read(said: &str) -> Self {
         let mut history = Self::default();
         for line in said.lines() {
-            let mut words = line.splitn(4, ' ');
-            let (Some(pause), Some(how), Some(Ok(took)), Some(line)) =
-                (words.next(), words.next(), words.next().map(str::parse), words.next())
-            else {
+            let mut words = line.splitn(5, ' ');
+            if let Some(Ok(costs)) = line.strip_prefix("page ").map(str::parse) {
+                history.page_costs(costs);
+            }
+            let (Some(pause), Some(how), Some(Ok(took)), Some(pages), Some(line)) = (
+                words.next(),
+                words.next(),
+                words.next().map(str::parse),
+                words.next(),
+                words.next(),
+            ) else {
                 continue;
             };
             history.add(line, pause.parse().ok());
@@ -128,6 +156,9 @@ impl History {
                 "ahead" => history.ran(Ran::Ahead(took)),
                 "slowed" => history.ran(Ran::Slowed(took)),
                 _ => {}
+            }
+            if let (Ok(pages), Some(last)) = (pages.parse(), history.lines.last_mut()) {
+                last.pages = Some(pages);
             }
         }
         history
@@ -173,7 +204,10 @@ impl History {
                 (None, None) if quick(&given.line) => (0.0, 0.0),
                 // Never timed: worth finding out.
                 (None, None) => return Some(first),
-                (Some(plainly), None) => (plainly, plainly * slower),
+                (Some(plainly), None) => (
+                    plainly,
+                    self.in_a_copy(&given.line, plainly).unwrap_or(plainly * slower),
+                ),
                 (None, Some(ahead)) => (ahead / slower, ahead),
                 // It takes no longer plainly than it did in a copy; if that says so, it has become quicker since.
                 (Some(plainly), Some(ahead)) => (plainly.min(ahead), ahead),
@@ -196,24 +230,6 @@ impl History {
         None
     }
 
-    /// Whether a line that has run in a copy for so many milliseconds, and still does, should end sooner there than it
-    /// would if it were begun now.
-    #[must_use]
-    pub fn ends_sooner(&self, line: &str, running: u64) -> bool {
-        let running = running as f64;
-        match self.takes(line) {
-            (Some(plainly), ahead) => {
-                let mut whole = ahead.unwrap_or(plainly * self.slower());
-                if running >= whole {
-                    // It takes longer than it ever did: as much again is as good a guess as any.
-                    whole = running * 2.0;
-                }
-                whole - running <= plainly
-            }
-            _ => true,
-        }
-    }
-
     /// How long a line took last, plainly and in a copy. If it never ran undisturbed, what is known is better than nothing.
     fn takes(&self, line: &str) -> (Option<f64>, Option<f64>) {
         let last = |which: fn(Ran) -> bool| {
@@ -227,6 +243,17 @@ impl History {
             (None, None) => (last(|_| true), None),
             known => known,
         }
+    }
+
+    /// How long a line should take in a copy, by the memory it was given before and what a page costs here.
+    fn in_a_copy(&self, line: &str, plainly: f64) -> Option<f64> {
+        let pages = self
+            .lines
+            .iter()
+            .rev()
+            .filter(|it| it.line == line)
+            .find_map(|it| it.pages)?;
+        Some(plainly + pages as f64 * self.page_costs?)
     }
 
     /// How many times as long commands take in a copy here, by the last few that ran both ways.
@@ -449,15 +476,17 @@ mod tests {
                 history.ran(ran);
             }
         }
+        history.pages(70, 50);
+        history.page_costs(21_000);
         let written = history.write();
         assert_eq!(
             written,
-            "900 plainly 4000 make  all\n- ahead 7000 make test\n1 - 0 ls\n"
+            "page 21000\n900 plainly 4000 - make  all\n- ahead 7000 - make test\n1 - 0 50 ls\n"
         );
         assert_eq!(History::read(&written).write(), written);
         assert_eq!(
-            History::read("nonsense\n5 plainly x y\n1 - 0 ls\n").write(),
-            "1 - 0 ls\n"
+            History::read("nonsense\n5 plainly x - y\n1 - 0 - ls\n").write(),
+            "1 - 0 - ls\n"
         );
     }
 
@@ -520,19 +549,23 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_that_is_too_slow_is_given_up() {
+    fn what_a_copy_costs_is_known_before_the_first() {
         let mut history = History::default();
-        history.add("restore", Some(900));
-        assert!(history.ends_sooner("restore", 100), "nothing is known");
-        history.ran(Ran::Plainly(2200));
-        assert!(history.ends_sooner("restore", 1000));
-        assert!(
-            !history.ends_sooner("restore", 2300),
-            "it takes long already, and nobody knows how long"
-        );
-        history.add("restore", Some(900));
-        history.ran(Ran::Ahead(8500));
-        assert!(!history.ends_sooner("restore", 1000));
-        assert!(history.ends_sooner("restore", 7000));
+        for (line, pause, took, pages) in [
+            ("edit", 1000, 5, 100),
+            ("restore", 3000, 2200, 200_000),
+            ("edit", 1000, 5, 100),
+        ] {
+            history.add(line, Some(pause));
+            history.ran(Ran::Plainly(took));
+            history.pages(pages, 262_144);
+        }
+        assert_eq!(history.next(&[], 1, 0), Some("restore"));
+        // At 25 microseconds a page it would take 5 s more.
+        history.page_costs(25_000);
+        assert_eq!(history.next(&[], 1, 0), None);
+        // On a host where a page costs 2 it takes 0.4 s more, while the person thinks for 3.
+        history.page_costs(2_000);
+        assert_eq!(history.next(&[], 1, 0), Some("restore"));
     }
 }

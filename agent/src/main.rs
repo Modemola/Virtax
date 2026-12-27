@@ -8,11 +8,14 @@
 //! - `release`: lets them go on. Answers `released`.
 //! - `condemn`: they never go on: another machine took this one's place. Answers `condemned`.
 //! - `outside ID`: whether anything was sent out since that baseline, which may be one of the last few. Answers `outside ID no` or `outside ID WHY`.
+//! - `cost ID`: what the first write to a page costs here since the machine was copied. Answers `cost ID NANOSECONDS`.
+//! - `pages ID`: how many pages were given out so far, and how many there are. Answers `pages ID GIVEN ALL`.
 //!
 //! What the person's own shell does is not a change: it only edits the line. Its children count.
 
 mod changes;
 mod files;
+mod memory;
 mod processes;
 
 use std::io::{self, Write};
@@ -33,6 +36,7 @@ fn main() -> io::Result<()> {
     let shell_pid_file = arguments.next().unwrap_or_else(|| "/.already/shell".to_owned());
     let root = arguments.next().unwrap_or_else(|| "/".to_owned());
     let mut watch = Watch::new(root.into(), shell_pid_file.into())?;
+    let mut memory = memory::Memory::new();
     let mut frozen: Option<(processes::Frozen, Instant)> = None;
     let mut said = true;
     let mut looked = Instant::now();
@@ -95,6 +99,11 @@ fn main() -> io::Result<()> {
                 (Some("outside"), Some(id)) => {
                     let why = watch.outside(id).unwrap_or_else(|| "no".to_owned());
                     say(&format!("outside {id} {why}"));
+                }
+                (Some("cost"), Some(id)) => say(&format!("cost {id} {}", memory.cost())),
+                (Some("pages"), Some(id)) => {
+                    let (given, all) = memory::pages();
+                    say(&format!("pages {id} {given} {all}"));
                 }
                 _ => say("what?"),
             }

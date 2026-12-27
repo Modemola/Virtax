@@ -30,6 +30,10 @@ pub enum Event {
     Held(CopyId, bool),
     /// The answer to [`Action::AskCopy`]: whether the copy kept to itself.
     CopyKept(CopyId, bool),
+    /// The answer to [`Action::Count`]: how many pages the original was given so far, of how many.
+    Counted(u64, u64),
+    /// What the first write to a page costs in a copy, in nanoseconds.
+    PageCosts(u64),
     /// The terminal's size changed.
     Resized,
     /// A timer of [`Action::After`] is over.
@@ -66,6 +70,8 @@ pub enum Action {
     AskCopy(CopyId),
     /// The copy is the original from now on, and the one before ends.
     Adopt(CopyId),
+    /// Ask how many pages of memory the original was given so far.
+    Count,
     /// Say [`Event::Timer`] after so many milliseconds.
     After(u64, Timer),
 }
@@ -77,8 +83,6 @@ pub enum Why {
     OtherCommand,
     /// Enter came before the copy had started the command.
     TooLate,
-    /// It still runs, and would end sooner if it were begun anew in the original.
-    TooSlow,
     /// The original changed.
     Changed,
     /// The copy tried to reach the outside.
@@ -175,6 +179,9 @@ pub struct Brain {
     given: u64,
     /// The original was copied since its last command: it is slower for a while.
     slowed: bool,
+    /// How many pages the original had been given at the last prompt, and that a command was given since.
+    pages: Option<u64>,
+    history_grew: bool,
     silent: bool,
     replay: bool,
     learned: bool,
@@ -235,6 +242,15 @@ impl Brain {
             }
             Event::Held(id, same) => self.held(id, same),
             Event::CopyKept(id, kept) => self.copy_kept(id, kept),
+            Event::Counted(given, all) => {
+                if let Some(before) = self.pages.replace(given)
+                    && self.history_grew
+                {
+                    self.history.pages(given.saturating_sub(before), all);
+                }
+                self.history_grew = false;
+            }
+            Event::PageCosts(nanoseconds) => self.history.page_costs(nanoseconds),
             Event::Resized => self.discard_all(Why::Resized),
             Event::Timer(Timer::Enter(number)) => {
                 if self.enter.as_ref().is_some_and(|enter| enter.number == number) {
@@ -381,6 +397,9 @@ impl Brain {
                     self.typed.clear();
                     self.echo.clear();
                     self.asked = self.now;
+                    if !self.replay {
+                        self.do_.push(Action::Count);
+                    }
                     if let Some((began, ahead)) = self.ran.take() {
                         let took = self.now.saturating_sub(began);
                         self.history.ran(match (ahead, self.slowed) {
@@ -422,14 +441,6 @@ impl Brain {
                 self.pass(Why::OtherCommand);
             }
             Some(guess) if guess.stage != Stage::Running => self.pass(Why::TooLate),
-            Some(guess)
-                if guess.ended.is_none()
-                    && !self
-                        .history
-                        .ends_sooner(&guess.line, self.now.saturating_sub(guess.began)) =>
-            {
-                self.pass(Why::TooSlow);
-            }
             Some(guess) => {
                 enter.held = true;
                 self.do_.push(Action::Hold(guess.id));
@@ -486,6 +497,7 @@ impl Brain {
         self.quiet = 0;
         self.history
             .add(&guess.line, Some(self.given.saturating_sub(self.asked)));
+        self.history_grew = true;
         match guess.ended {
             Some(ended) => {
                 self.history.ran(Ran::Ahead(ended.saturating_sub(guess.began)));
@@ -518,6 +530,7 @@ impl Brain {
         self.discard_all(why);
         if let Some((_, line)) = &enter.line {
             self.history.add(line, Some(self.given.saturating_sub(self.asked)));
+            self.history_grew = true;
             self.ran = Some((self.now, false));
         }
         // Until a new prompt, an Enter is not asked about: it may go on an unfinished line.

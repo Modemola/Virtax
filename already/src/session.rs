@@ -291,6 +291,14 @@ impl Session {
                 }
                 Some(Event::Held(id, why == "same"))
             }
+            "pages" if from == self.now.id => {
+                let mut said = why.split(' ').map(str::parse);
+                Some(Event::Counted(said.next()?.ok()?, said.next()?.ok()?))
+            }
+            "cost" if from == id => {
+                self.note("page costs", &format!(",\"copy\":{id},\"ns\":{why}"));
+                Some(Event::PageCosts(why.parse().ok()?))
+            }
             "outside" if from == id => Some(Event::CopyKept(id, why == "no")),
             _ => None,
         }
@@ -310,6 +318,7 @@ impl Session {
         match made {
             Ok(copy) if wanted => {
                 self.note("copied", &format!(",\"copy\":{id}"));
+                copy.agent(format!("cost {id}")).await;
                 self.copies.insert(id, copy);
                 Some(Event::CopyReady(id))
             }
@@ -379,6 +388,7 @@ impl Session {
                 }
             }
             Action::Hold(id) => self.now.agent(format!("hold {id}")).await,
+            Action::Count => self.now.agent(format!("pages {}", self.now.id)).await,
             Action::Release => self.now.agent("release".to_owned()).await,
             Action::AskCopy(id) => {
                 if let Some(copy) = self.copies.get(&id) {
