@@ -15,9 +15,9 @@ p{margin:0 0 1em;max-width:66ch}a{color:inherit;text-underline-offset:3px}code,p
 .top{display:flex;justify-content:space-between;align-items:center;gap:16px;padding-block:14px}
 .top b{font:600 18px Unbounded,sans-serif}.top nav{display:flex;gap:clamp(12px,2.4vw,28px);font-size:15px}.top a{padding-block:11px;text-decoration:none}.top a:hover{text-decoration:underline}
 .stage{padding-block:clamp(6px,1.4vw,18px) 28px}.stage h1{margin-bottom:.45em}
-.map{position:relative;overflow-x:clip;height:clamp(230px,40vh,400px)}.map canvas{position:absolute;inset:0;width:100%;height:100%}
-.plate{position:absolute;left:0;top:0;border:2px solid #ffffff38;border-radius:6px;transition:opacity .35s}.plate p{position:absolute;left:-2px;bottom:calc(100% + 5px);margin:0;font-size:15px;line-height:1.3;font-weight:600;white-space:nowrap}
-.pane{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:24px;background:var(--night);color:#eef0ff;border-radius:14px;padding:20px 24px;margin-top:18px}
+.map{position:relative;overflow-x:clip;height:clamp(230px,40vh,400px)}.map canvas{position:absolute;left:0;top:-26px;width:100%;pointer-events:none;z-index:1}
+.stage{background:radial-gradient(62% 58% at 50% 42%,light-dark(#3d5aff,#2541ea),var(--field))}.plate{position:absolute;left:0;top:0;border:2px solid #ffffff45;border-radius:7px;background:#0b10332b;box-shadow:inset 0 3px 10px #0b103340;transition:opacity .35s,border-color .4s,background-color .4s}.plate.lost{border-color:var(--red);background-color:#0b10336b}.plate p{position:absolute;left:-2px;bottom:calc(100% + 5px);margin:0;font-size:15px;line-height:1.3;font-weight:600;white-space:nowrap}
+.pane{position:relative;z-index:1;box-shadow:0 14px 30px #0b103359;display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:24px;background:var(--night);color:#eef0ff;border-radius:14px;padding:20px 24px;margin-top:18px}
 .says{min-height:176px}.why{margin:0 0 4px;font-size:15px;color:#b9c1f0}.cmd{margin:0 0 12px;font-size:15px;color:#b9c1f0}.cmd code{color:var(--yellow);font-size:clamp(16px,1.7vw,20px);overflow-wrap:anywhere}
 #result{font:14.5px/1.5 Mono,ui-monospace,monospace;overflow-wrap:anywhere}#result p{margin:0;max-width:none;animation:in .35s var(--ease) both}
 .bad{color:#ff8a73}.good{color:#8fe3ff}.big{font-size:clamp(17px,2vw,22px);line-height:1.3;padding-block:3px}.out{color:#a4acd8}
@@ -49,4 +49,5 @@ kbd{font:14px Mono,monospace;opacity:.7;margin-left:4px}.quiet{white-space:nowra
 @keyframes in{from{opacity:0;transform:translateY(8px)}}@keyframes gone{to{opacity:0;transform:translateY(14px)}}@keyframes blink{50%{opacity:0}}
 @media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}.steps{grid-template-columns:repeat(3,minmax(0,1fr))}.steps button{min-height:86px}.pane{grid-template-columns:minmax(0,1fr);gap:14px;padding:16px}.ask p{min-height:0}#dots{margin-top:6px}.says{min-height:218px}.map{height:300px}}
 @media(max-width:480px){.top nav a:nth-child(-n+2){display:none}.bar{grid-template-columns:minmax(0,1fr);gap:6px}kbd{display:none}}
+@supports not (overflow:clip){.map{overflow:hidden}}
 @media(prefers-reduced-motion:reduce){*,::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}

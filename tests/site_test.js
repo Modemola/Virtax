@@ -56,14 +56,19 @@ const server = http.createServer((ask, give) => {
     });
     const tool = await page.context().newCDPSession(page); await ready(page); await tool.send("Emulation.setCPUThrottlingRate", { rate: 4 });
     const got = await page.evaluate(async () => {
+      const blocks = () => {  // how much of the canvas is covered
+        map.draw(); const gl = map.gl, all = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4); gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, all);
+        let count = 0; for (let n = 3; n < all.length; n += 4) count += all[n] > 200; return count / Math.round(map.shape.cell * map.shape.dpr) ** 2;
+      };
       const gaps = [], work = []; let last = 0, on = true; const draw = map.draw.bind(map); map.draw = () => { const from = performance.now(); draw(); work.push(performance.now() - from); };
       const tick = time => { if (last) gaps.push(time - last); last = time; if (on) requestAnimationFrame(tick); }; requestAnimationFrame(tick); window.long = 0;
-      map.set({ copy: 0, wipe: 0, build: 0, drop: 0, move: 0 }); await map.to("copy", 1, 1100); await map.to("wipe", 1, 1900); on = false; delete map.draw;
+      map.set({ copy: 0, wipe: 0, build: 0, drop: 0, move: 0 }); const drawn = blocks(); await map.to("copy", 1, 1100); const twice = blocks(); await map.to("wipe", 1, 1900); on = false; delete map.draw;
       const before = map.drawn; await new Promise(done => setTimeout(done, 800));
       gaps.sort((a, b) => a - b); work.sort((a, b) => a - b); const at = (list, part) => +list[Math.floor((list.length - 1) * part)].toFixed(1);
-      return { frames: gaps.length, usual: at(gaps, .5), slow: at(gaps, .95), script: at(work, .95), long: window.long, idle: map.drawn - before, shift: +window.shift.toFixed(3) };
+      return { drawn, twice, frames: gaps.length, usual: at(gaps, .5), slow: at(gaps, .95), script: at(work, .95), long: window.long, idle: map.drawn - before, shift: +window.shift.toFixed(3) };
     });
     console.log(name, JSON.stringify(got));
+    assert(got.drawn > 5138 * 0.3 && got.drawn < 5138, "the blocks are not there"); assert(Math.abs(got.twice / got.drawn - 2) < 0.01, "the copy is not there");
     assert(got.script < 8, "a frame takes the page too long"); assert.equal(got.idle, 0, "it draws while nothing moves"); assert(got.shift < 0.1, "the page jumps"); await close(page);
   };
 
