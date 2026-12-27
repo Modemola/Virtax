@@ -1,7 +1,7 @@
 name: demo-changed
 on:
   push:
-    paths: [.github/workflows/demo-changed.yml]
+    paths: [demo/record.py, .github/workflows/demo-changed.yml]
 permissions:
   contents: read
 jobs:

@@ -114,17 +114,19 @@ def agent(length=33):
     frames = load("agent.json")
     # (second of the film, second of the recording): between them it goes in step, and the waits for the model are cut.
     parts = [(0, 49.6), (8.2, 166.5), (15.8, 197.0), (17.0, 205.4), (21.0, 235.2), (22.2, 240.1), (26.0, 263.9)]
-    sides = {"agent": Term([f for f in frames if f[1] == "agent"], 66, 31), "person": Term([f for f in frames if f[1] == "person"], 96, 31)}
+    sides = {side: Term([f for f in frames if f[1] == side], 108, 18) for side in ("agent", "person")}
+    names = {"agent": "the agent", "person": "you, in `already ask`"}
     def at(t):
         since, second = [part for part in parts if part[0] <= t][-1]
         following = [part[1] for part in parts if part[0] > t]
         second = min([second + t - since] + [it - 0.01 for it in following[:1]])
         image, pen = canvas()
-        window(pen, (40, 30, 800, 852), "the agent", BLUE); window(pen, (820, 30, 1880, 852), "you, in `already ask`", BLUE)
-        for side, term in sides.items(): term.to(second)
-        sides["agent"].draw(pen, 62, 82, 18, False); sides["person"].draw(pen, 842, 82, 18)
-        caption(pen, said(t, (0, "Say no, and nothing happened to your machine."), (6.2, "The agent hears what its command would have done, and why not."),
-                          (12.0, "Now it removes just the 40 old files. Say yes, and the copy\nbecomes your machine, 12 ms later."),
+        for term in sides.values(): term.to(second)
+        side = "agent" if 6.4 <= t < 10.4 or t >= 26 else "person"
+        window(pen, (60, 40, 1860, 832), names[side], BLUE if side == "person" else COLOUR["brown"])
+        sides[side].draw(pen, 96, 112, 27, side == "person")
+        caption(pen, said(t, (0, "Say no, and nothing happened to your machine."), (6.4, "The agent hears what its command would have done, and why not."),
+                          (10.4, "Now it removes just the 40 old files. Say yes, and the copy\nbecomes your machine, 12 ms later."),
                           (18.5, "It goes on: the database is migrated, the report is right."), (26, "The job is done, and the shop is still there.")),
                 "Real run. The waits for the model to think are cut.")
         return image
@@ -170,7 +172,7 @@ def waits(name):
     return load("waits.json")[name]
 
 
-def twice(length=26):
+def twice(length=23):
     speed = 2.5
     sides = [(Term(load(name), 58, 24), waits(name), title, colour) for name, title, colour in
              (("plain.cast", "a plain terminal", DIM), ("already.cast", "Already", GREEN))]
@@ -178,13 +180,13 @@ def twice(length=26):
     def at(t):
         image, pen = canvas()
         for number, (term, spans, title, colour) in enumerate(sides):
-            x = 40 + number * 930; second = t * speed; term.to(second)
+            x = 40 + number * 930; second = 11 + t * speed; term.to(second)
             window(pen, (x, 30, x + 910, 852), title, colour)
             waited = sum(max(0, min(second, end) - since) for since, end in spans)
             pen.text((x + 886, 44), f"waited {waited:4.1f} s", font=font("SemiBold", 30), fill=colour if number else WHITE, anchor="ra")
             term.draw(pen, x + 24, 100, 25)
-        caption(pen, said(t, (0, "The same work, twice: restore a database, migrate it, run a report."), (9, "Already runs up to three commands ahead,\neach in a copy of the last."),
-                          (19, "When its guesses are right, the waiting is gone.")),
+        caption(pen, said(t, (0, "The same work, twice: restore a database, migrate it, run a report."), (7, "Already runs up to three commands ahead,\neach in a copy of the last."),
+                          (15, "When its guesses are right, the waiting is gone.")),
                 f"Real runs on a GitHub test machine, shown {speed} times as fast. A kind case: the commands follow each other quickly.")
         return image
     return length, at
