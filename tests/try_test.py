@@ -26,8 +26,8 @@ for step, said in (("restore", "orders"), ("migrate", "migrated"), ("report", "m
     took = t.until(said, 60); t.read_quiet(0.5)
     print(f"{step}: shown after {took:.1f} s |", t.lines()[-1])
     assert f"{step}.py  \u2713" in t.lines()[-1], t.lines()
-    t.type("\x1b[C"); t.read_quiet(0.2); t.type("\r")
-    t.until("133;C;"); waited = t.until(said); t.until("133;B;"); t.until("\x07")
+    t.type("\x1b[C"); t.read_quiet(0.2); t.type("\r"); enter = time.monotonic()
+    t.until("133;C;"); t.until(said); waited = time.monotonic() - enter; t.until("133;B;"); t.until("\x07")
     print(f"   Enter to result: {waited * 1000:.0f} ms")
     assert waited < 1
 t.type("\x04")
