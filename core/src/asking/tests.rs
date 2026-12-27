@@ -291,7 +291,11 @@ fn no_order_of_events_breaks_the_promise() {
             }
             for say in asker.say() {
                 match say {
-                    Say::Tried(_, unsure) => shown = Some((copy, unsure.is_some(), false)),
+                    Say::Tried(_, unsure) => {
+                        let news = shown.is_none_or(|(id, was, _)| id != copy || !was && unsure.is_some());
+                        assert!(news, "the person is asked twice about the same");
+                        shown = Some((copy, unsure.is_some(), false));
+                    }
                     Say::Harmless(did) => {
                         assert!(only_changes && did.files.none());
                         shown = Some((copy, false, true));

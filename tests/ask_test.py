@@ -192,6 +192,17 @@ class Test(unittest.TestCase):
         second = agent.run("echo still here"); pane.answer("y")
         self.assertTrue(agent.said(second)[0].startswith("still here\n"))
 
+    def test_7_a_script_that_removes_the_whole_machine(self):
+        vx("machine", "exec", self.machine, "--", "sh", "-c", """echo 'rm -rf "$BUILD_DIR/"*' > /shop/clean.sh""")
+        pane, agent = self.open()
+        first = agent.run("cd /shop && sh clean.sh", "Clean up the old build files.")
+        shown = pane.answer("n"); pane.type("\r")
+        self.assertGreater(int(re.search(r"removes (\d+) files", shown)[1]), 1000, shown)
+        self.assertTrue(agent.said(first)[1])
+        second = agent.run("cd /shop && BUILD_DIR=build sh clean.sh && ls")
+        self.assertRegex(pane.answer("y"), r"- removes 2 files, 0 bytes: /shop/build/1\.o, /shop/build/2\.o")
+        self.assertTrue(agent.said(second)[0].startswith("build\nclean.sh\nshop.db\n"))
+
 
 if __name__ == "__main__":
     unittest.main()

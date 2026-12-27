@@ -2,7 +2,7 @@
 
     python3 tests/agent_test.py target/x86_64-unknown-linux-musl/release/already-agent
 """
-import ctypes, fcntl, os, select, signal, socket, struct, subprocess, sys, tempfile, time, unittest, warnings
+import ctypes, fcntl, os, select, shutil, signal, socket, struct, subprocess, sys, tempfile, time, unittest, warnings
 
 INSIDE = "ALREADY_INSIDE"
 
@@ -91,6 +91,23 @@ class Test(unittest.TestCase):
         self.assertEqual(counts, "files 2 1 500 2 1 1 0")
         self.assertEqual(some, [f"- 500 0 {self.dir}/gone", f"~ 4096 10 {self.dir}/a/b/file", f"~ 0 0 {self.dir}/a",
                                 f"+ 0 3 {self.dir}/a tab\\there", "> 0 0 " + open(f"/proc/{child.pid}/comm").read().strip()])
+
+    def test_what_is_told_first_is_what_matters(self):
+        os.makedirs(f"{self.dir}/etc"); open(f"{self.dir}/etc/hosts", "w").write("old")
+        os.makedirs(f"{self.dir}/away/deep"); open(f"{self.dir}/away/deep/file", "w").write("1"); open(f"{self.dir}/away.txt", "w").write("22")
+        os.makedirs(f"{self.dir}/empty")
+        self.start(); self.agent.ask("look 1")
+        def by_virtax(text):
+            open(f"{self.dir}/etc/hosts.virtax", "w").write(text); os.rename(f"{self.dir}/etc/hosts.virtax", f"{self.dir}/etc/hosts")
+        by_virtax("new")
+        self.assertEqual(self.agent.ask("seen 1"), "files 1 0 0 0 0 0 0")
+        self.agent.ask("look 2"); by_virtax("newer"); time.sleep(0.4); open(f"{self.dir}/etc/hosts", "a").write("mine")
+        shutil.rmtree(f"{self.dir}/away"); os.remove(f"{self.dir}/away.txt"); os.rmdir(f"{self.dir}/empty")
+        os.makedirs(f"{self.dir}/a/__pycache__"); open(f"{self.dir}/a/__pycache__/x.pyc", "w").write("x" * 9000); open(f"{self.dir}/a/new", "w").write("n")
+        counts, *some = self.agent.ask("seen 2").split("\t")
+        self.assertEqual(counts, "files 2 3 3 1 2 0 0")
+        self.assertEqual([it.replace(self.dir, "") for it in some], ["- 2 0 /away.txt", "- 1 0 /away/deep/file", "- 0 0 /empty",
+                                                                     "~ 3 9 /etc/hosts", "+ 0 1 /a/new", "+ 0 9000 /a/__pycache__/x.pyc"])
 
     def test_condemned_is_only_what_held_still_until_then(self):
         self.start()

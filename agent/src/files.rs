@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const EVENTS: u32 = libc::IN_MODIFY
@@ -42,6 +42,8 @@ pub struct Files {
     names: HashMap<i32, PathBuf>,
     /// Files that were written to, for [`Files::let_go`].
     written: HashSet<PathBuf>,
+    /// Files Virtax put in place, with the number and time they had then.
+    by_virtax: HashMap<PathBuf, (u64, i64, i64)>,
     /// A directory could not be watched, so nothing can be promised.
     blind: Option<String>,
 }
@@ -63,6 +65,7 @@ impl Files {
             root,
             names: HashMap::new(),
             written: HashSet::new(),
+            by_virtax: HashMap::new(),
             blind: None,
         };
         files.watch_under(files.root.clone());
@@ -128,6 +131,11 @@ impl Files {
         });
     }
 
+    /// Whether a file is as Virtax put it in place.
+    pub fn is_by_virtax(&self, path: &Path, inode: u64, modified: (i64, i64)) -> bool {
+        self.by_virtax.get(path) == Some(&(inode, modified.0, modified.1))
+    }
+
     /// Reads all events there are; the first, in words. New directories are watched from here on.
     pub fn changed(&mut self) -> Option<String> {
         let mut first = None;
@@ -169,6 +177,9 @@ impl Files {
                     continue;
                 }
                 if mask & libc::IN_MOVED_TO != 0 && by_virtax.is_some_and(|it| it == cookie) {
+                    if let Ok(it) = fs::symlink_metadata(&path) {
+                        self.by_virtax.insert(path, (it.ino(), it.mtime(), it.mtime_nsec()));
+                    }
                     continue;
                 }
                 first.get_or_insert_with(|| format!("file {}", path.display()));
