@@ -39,6 +39,39 @@ pub struct World {
 
 type Wrote = std::pin::Pin<Box<dyn tokio_stream::Stream<Item = Result<Written, virtax::Error>> + Send>>;
 
+/// A command a machine holds, joined from what it writes next.
+struct Held {
+    typed: mpsc::Sender<Typed>,
+    wrote: Wrote,
+}
+
+impl Held {
+    /// None when the machine holds no command of that name.
+    async fn of(client: &Client, machine: &MachineId, name: &str) -> Result<Option<Self>, virtax::Error> {
+        let (typed, given) = mpsc::channel(256);
+        // "Had everything": the join then goes on from now.
+        let joined = client
+            .machine(machine)
+            .join_again(name, u64::MAX, &KeptInput::new(), ReceiverStream::new(given))
+            .await;
+        let gone = |error: &virtax::Error| matches!(error, virtax::Error::Missing(virtax::Missing::NoSuchExec { .. }));
+        let mut wrote = match joined {
+            Ok(wrote) => wrote,
+            Err(error) if gone(&error) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        // A refusal may come in the stream, in place of its first word.
+        match wrote.next().await {
+            Some(Err(error)) if gone(&error) => Ok(None),
+            Some(Err(error)) => Err(error),
+            None => Ok(None),
+            Some(Ok(first)) => {
+                Ok(Some(Self { typed, wrote: Box::pin(tokio_stream::iter([Ok(first)]).chain(wrote)) }))
+            }
+        }
+    }
+}
+
 impl World {
     /// Goes into a machine: takes up the session there is, or starts one.
     pub async fn enter(
@@ -48,27 +81,53 @@ impl World {
         agent: &std::path::Path,
         heard: &mpsc::Sender<Heard>,
     ) -> Result<Self, Failed> {
-        if let Ok(world) = Self::join(client, 0, machine.clone(), None, heard).await {
-            world.shell(Typed::Resize(size)).await;
-            return Ok(world);
-        }
         let handle = client.machine(&machine.id);
-        let program = std::fs::read(agent).map_err(|e| format!("cannot read the agent {}: {e}", agent.display()))?;
-        handle.fs().mkdir("/.already", Some(0o755)).await?;
-        for (path, bytes, mode) in [("/.already/agent", program, 0o755), ("/.already/bash.sh", HOOKS.to_vec(), 0o644)] {
-            handle.fs().write(path, tokio_stream::once(bytes), Some(mode), None).await?;
+        // Each is taken up if the machine holds it, and started if not; any other failure is told.
+        let held = Held::of(client, &machine.id, SHELL).await?;
+        let agent_held = Held::of(client, &machine.id, AGENT).await?;
+        if held.is_none() || agent_held.is_none() {
+            let program =
+                std::fs::read(agent).map_err(|e| format!("cannot read the agent {}: {e}", agent.display()))?;
+            handle.fs().mkdir("/.already", Some(0o755)).await?;
+            for (path, bytes, mode) in
+                [("/.already/agent", program, 0o755), ("/.already/bash.sh", HOOKS.to_vec(), 0o644)]
+            {
+                handle.fs().write(path, tokio_stream::once(bytes), Some(mode), None).await?;
+            }
         }
-        let (shell, keys) = mpsc::channel(256);
-        let term = std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".into());
-        let command = Exec::new(["bash", "--rcfile", "/.already/bash.sh", "-i"])
-            .name(SHELL)
-            .keep()
-            .terminal(size)
-            .env("TERM", term);
-        listen_shell(0, handle.exec(command, ReceiverStream::new(keys)).await?, heard.clone());
-        let (agent, orders) = mpsc::channel(256);
-        let command = Exec::new(["/.already/agent"]).name(AGENT).keep();
-        listen_agent(0, handle.exec(command, ReceiverStream::new(orders)).await?, heard.clone());
+        let shell = match held {
+            Some(held) => {
+                // Two sizes one after the other have the shell, or the program in it, draw its screen again.
+                let smaller = Terminal::new(size.columns, size.rows.saturating_sub(1).max(1));
+                let _ = held.typed.send(Typed::Resize(smaller)).await;
+                let _ = held.typed.send(Typed::Resize(size)).await;
+                listen_shell(0, held.wrote, heard.clone());
+                held.typed
+            }
+            None => {
+                let (shell, keys) = mpsc::channel(256);
+                let term = std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".into());
+                let command = Exec::new(["bash", "--rcfile", "/.already/bash.sh", "-i"])
+                    .name(SHELL)
+                    .keep()
+                    .terminal(size)
+                    .env("TERM", term);
+                listen_shell(0, handle.exec(command, ReceiverStream::new(keys)).await?, heard.clone());
+                shell
+            }
+        };
+        let agent = match agent_held {
+            Some(held) => {
+                listen_agent(0, held.wrote, heard.clone());
+                held.typed
+            }
+            None => {
+                let (agent, orders) = mpsc::channel(256);
+                let command = Exec::new(["/.already/agent"]).name(AGENT).keep();
+                listen_agent(0, handle.exec(command, ReceiverStream::new(orders)).await?, heard.clone());
+                agent
+            }
+        };
         Ok(Self { id: 0, machine, point: None, shell, agent })
     }
 
@@ -80,15 +139,12 @@ impl World {
         point: Option<PointId>,
         heard: &mpsc::Sender<Heard>,
     ) -> Result<Self, virtax::Error> {
-        let handle = client.machine(&machine.id);
-        let (shell, keys) = mpsc::channel(256);
-        let (agent, orders) = mpsc::channel(256);
-        // "Had everything": the join then goes on from now.
-        let shell_wrote = handle.join_again(SHELL, u64::MAX, &KeptInput::new(), ReceiverStream::new(keys)).await?;
-        let agent_wrote = handle.join_again(AGENT, u64::MAX, &KeptInput::new(), ReceiverStream::new(orders)).await?;
-        listen_shell(id, shell_wrote, heard.clone());
-        listen_agent(id, agent_wrote, heard.clone());
-        Ok(Self { id, machine, point, shell, agent })
+        let missing = |name: &str| virtax::Error::Missing(virtax::Missing::NoSuchExec { exec: name.to_owned() });
+        let shell = Held::of(client, &machine.id, SHELL).await?.ok_or_else(|| missing(SHELL))?;
+        let agent = Held::of(client, &machine.id, AGENT).await?.ok_or_else(|| missing(AGENT))?;
+        listen_shell(id, shell.wrote, heard.clone());
+        listen_agent(id, agent.wrote, heard.clone());
+        Ok(Self { id, machine, point, shell: shell.typed, agent: agent.typed })
     }
 
     pub async fn shell(&self, typed: Typed) {

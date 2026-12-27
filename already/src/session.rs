@@ -172,6 +172,7 @@ impl Session {
                 self.note("agent lost", "");
                 None
             }
+            // The one before, after a switch.
             Heard::ShellEnded(..) => None,
         }
     }
