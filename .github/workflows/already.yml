@@ -19,7 +19,7 @@ jobs:
   whole:
     strategy:
       fail-fast: false
-      matrix: { part: [scenarios, moment-and-demo] }
+      matrix: { part: [scenarios, moment, slowdown, demo] }
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -42,13 +42,12 @@ jobs:
           DISK=$(vx disk from-image docker.io/library/python:3.12-slim --name python | grep -oE 'dsk_[0-9a-f]+' | head -1); export DISK
           vx disk wait "$DISK"
           export ALREADY=$PWD/target/release/already AGENT=$PWD/target/x86_64-unknown-linux-musl/release/already-agent
-          if [ ${{ matrix.part }} = moment-and-demo ]; then
-            python3 tests/e2e_test.py -k test_8 || bad=1
-            python3 tests/e2e_test.py -k test_9 || bad=1
-            python3 demo/record.py || bad=1
-            echo "RECORDING $(tar cz -C demo already.cast plain.cast | base64 -w0)"
-            exit ${bad:-0}
-          fi
+          case ${{ matrix.part }} in
+          moment) python3 tests/e2e_test.py -k test_8; exit ;;
+          slowdown) python3 tests/e2e_test.py -k test_9; exit ;;
+          demo) python3 demo/record.py || exit 1
+            echo "RECORDING $(tar cz -C demo already.cast plain.cast | base64 -w0)"; exit ;;
+          esac
           # The one that measures runs alone; the rest side by side.
           python3 tests/e2e_test.py Test.test_1_right_guesses_one_after_another || bad=1
           python3 tests/e2e_test.py -k test_2 -k test_4 -k test_6 > one.txt 2>&1 & one=$!

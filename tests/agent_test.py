@@ -26,7 +26,7 @@ class Agent:
 
     def ask(self, line):
         self.process.stdin.write((line + "\n").encode()); self.process.stdin.flush()
-        answer = {"mark": "marked", "outside": "outside"}[line.split()[0]]
+        answer = {"mark": "marked", "outside": "outside", "warm": "warming"}[line.split()[0]]
         while (said := self.read()) and not said.startswith(answer):
             pass  # a change it spoke of before it read the order
         return said
@@ -65,6 +65,24 @@ class Test(unittest.TestCase):
             pass
         self.assertEqual(self.agent.read(), "released")
         return said
+
+    def test_warming_is_not_a_change(self):
+        self.start()
+        for _ in range(5):
+            self.assertEqual(self.agent.ask("warm 200"), "warming")
+            time.sleep(0.05)
+            began = time.time()
+            self.assertEqual(self.agent.ask("mark 1"), "marked 1")  # ends the warming, wherever it is
+            self.assertEqual(self.hold(), "held 1 same")
+            self.assertLess(time.time() - began, 0.1)
+        self.assertEqual(self.agent.ask("warm 200"), "warming")
+        self.assertEqual(self.hold(), "held 1 same")
+        # One that is left to finish leaves nothing behind.
+        self.assertEqual(self.agent.ask("warm 200"), "warming")
+        time.sleep(1.5)
+        self.assertIsNone(self.agent.read(0.3))
+        mine = subprocess.run(["pgrep", "-P", str(self.agent.process.pid)], capture_output=True).stdout
+        self.assertEqual(mine, b"")
 
     def test_a_quiet_machine_is_the_same(self):
         self.child("while True: time.sleep(0.01)")  # it runs, but does nothing anyone could see

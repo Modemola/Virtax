@@ -54,5 +54,5 @@ def run(kind):
             if kind == "copy-rest": time.sleep(12)
             if kind == "copy-again": point(at)
     print(f"{kind:14} after ", work(at), note); print(f"{kind:14} again ", work(at), flush=True)
-    for x in {m, at}: vx("machine", "stop", x, "--force"); vx("machine", "remove", x)
+    for x in {m, at}: vx("machine", "stop", x, "--force")
 for kind in sys.argv[1:]: run(kind)

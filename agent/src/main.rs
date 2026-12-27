@@ -7,6 +7,7 @@
 //!   processes go on by themselves after a few seconds without a word, in case the one who asked is gone.
 //! - `release`: lets them go on. Answers `released`.
 //! - `condemn`: they never go on: another machine took this one's place. Answers `condemned`.
+//! - `warm MB`: touches at most so much free memory, in the background, until the next order. Answers `warming`.
 //! - `outside ID`: whether anything was sent out since the baseline. Answers `outside ID no` or `outside ID WHY`.
 //!
 //! What the person's own shell does is not a change: it only edits the line. Its children count.
@@ -14,6 +15,7 @@
 mod changes;
 mod files;
 mod processes;
+mod warm;
 
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
@@ -69,6 +71,8 @@ fn main() -> io::Result<()> {
             let line: Vec<u8> = input.drain(..=end).collect();
             let line = String::from_utf8_lossy(&line);
             let mut words = line.split_whitespace();
+            // Any order may be a matter of milliseconds.
+            watch.warmers.stop();
             match (words.next(), words.next()) {
                 (Some("mark"), Some(id)) => {
                     frozen = None;
@@ -92,6 +96,10 @@ fn main() -> io::Result<()> {
                     }
                     say("condemned");
                 }
+                (Some("warm"), Some(most)) => {
+                    watch.warmers.start(most.parse().unwrap_or(0));
+                    say("warming");
+                }
                 (Some("outside"), Some(id)) => {
                     let why = watch.outside(id).unwrap_or_else(|| "no".to_owned());
                     say(&format!("outside {id} {why}"));
@@ -99,6 +107,7 @@ fn main() -> io::Result<()> {
                 _ => say("what?"),
             }
         }
+        watch.warmers.clear();
         if frozen.as_ref().is_some_and(|(_, since)| since.elapsed() > FROZEN_MOST) {
             frozen = None;
         }

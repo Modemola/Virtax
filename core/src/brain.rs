@@ -52,6 +52,8 @@ pub enum Action {
     TypeInCopy(CopyId, Vec<u8>),
     /// Throw the copy away.
     Discard(CopyId, Why),
+    /// The copy has done its command: use the time until Enter to make what comes after it fast.
+    Warm(CopyId),
     /// Freeze the original and compare it with the copy's baseline.
     Hold(CopyId),
     /// Let the original go on.
@@ -102,6 +104,9 @@ struct Guess {
     /// What the copy wrote after its answer: what the person sees after a switch.
     pieces: Vec<Piece>,
     bytes: usize,
+    /// When the command began in the copy, and when it ended.
+    began: u64,
+    ended: Option<u64>,
 }
 
 /// An Enter that waits for its answers.
@@ -139,10 +144,19 @@ pub struct Brain {
     copies: CopyId,
     enters: u64,
     quiet: u64,
+    /// The time, in milliseconds.
+    now: u64,
+    /// When the command that runs in the original began.
+    ran: Option<u64>,
     do_: Vec<Action>,
 }
 
 impl Brain {
+    /// What time it is, in milliseconds since any moment. To be said before [`Brain::on`].
+    pub fn at(&mut self, now: u64) {
+        self.now = now;
+    }
+
     #[must_use]
     pub fn on(&mut self, event: Event) -> Vec<Action> {
         match event {
@@ -237,6 +251,9 @@ impl Brain {
                     self.prompt = prompt;
                     self.fresh = true;
                     self.quiet = 0;
+                    if let Some(ran) = self.ran.take() {
+                        self.history.took(self.now.saturating_sub(ran));
+                    }
                     self.discard(Why::OtherCommand);
                     self.fork();
                 }
@@ -289,6 +306,13 @@ impl Brain {
         };
         self.do_.push(Action::Adopt(id));
         self.history.add(&guess.line);
+        match guess.ended {
+            Some(ended) => {
+                self.history.took(ended.saturating_sub(guess.began));
+                self.ran = None;
+            }
+            None => self.ran = Some(guess.began),
+        }
         self.fresh = false;
         self.marks = guess.marks;
         self.shown(guess.pieces);
@@ -306,6 +330,7 @@ impl Brain {
         self.discard(why);
         if let Some((_, line)) = &enter.line {
             self.history.add(line);
+            self.ran = Some(self.now);
         }
         // Until a new prompt, an Enter is not asked about: it may go on an unfinished line.
         self.fresh = false;
@@ -336,6 +361,8 @@ impl Brain {
             marks: Marks::default(),
             pieces: Vec::new(),
             bytes: 0,
+            began: 0,
+            ended: None,
         });
         self.do_.push(Action::Fork(self.copies));
     }
@@ -362,6 +389,7 @@ impl Brain {
                 (Stage::Checking, Piece::Mark(Mark::Line(prompt, line))) => {
                     if prompt == guess.prompt && line == guess.line {
                         guess.stage = Stage::Running;
+                        guess.began = self.now;
                         self.do_.push(Action::TypeInCopy(id, b"\r".to_vec()));
                     } else {
                         failed = true;
@@ -370,6 +398,10 @@ impl Brain {
                 (Stage::Running, piece) => {
                     if let Piece::Bytes(bytes) = &piece {
                         guess.bytes += bytes.len();
+                    }
+                    if piece == Piece::Mark(Mark::End) && guess.ended.is_none() {
+                        guess.ended = Some(self.now);
+                        self.do_.push(Action::Warm(id));
                     }
                     guess.pieces.push(piece);
                 }

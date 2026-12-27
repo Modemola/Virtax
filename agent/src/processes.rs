@@ -61,9 +61,9 @@ impl Drop for Frozen {
     }
 }
 
-/// Stops every process but the kernel's, init and this one, until none is left running. What was stopped already
+/// Stops every process but the kernel's, init, this one and its warmers, until none is left running. What was stopped already
 /// stays so afterwards.
-pub fn freeze(first: Option<i32>) -> Frozen {
+pub fn freeze(first: Option<i32>, warmers: &[i32]) -> Frozen {
     let own = std::process::id() as i32;
     let mut frozen = Frozen(Vec::new());
     let mut stop = |pid: i32| {
@@ -72,7 +72,7 @@ pub fn freeze(first: Option<i32>) -> Frozen {
             frozen.0.push(pid);
         }
     };
-    let ours = |pid: i32, it: &Process| pid == 1 || pid == own || it.kernel;
+    let ours = |pid: i32, it: &Process| pid == 1 || pid == own || warmers.contains(&pid) || it.kernel;
     if let Some(first) = first {
         stop(first);
     }
