@@ -249,6 +249,28 @@ class Test(unittest.TestCase):
         t.until("133;B;")
         self.assertEqual(t.count("switch"), 1, t.events())
 
+    def test_8_a_write_at_the_very_moment_of_enter_happens_once(self):
+        """Something in the background writes a line at about the time of Enter, a little sooner or later each time.
+        Whichever machine goes on, the line is to be there once, and the command to have run once."""
+        self.terminal = t = Terminal(self.machine, self.state)
+        t.until("133;B;1\x07", 30)
+        t.run("cd /root; set +m; n=0; arm() { (sleep 2; echo tick >> /root/ticks) & }")
+        t.run("build() { python3 -c 'import time; time.sleep(0.8)'; n=$((n+1)); echo built $n | tee -a /root/built; }")
+        t.run("arm"); t.run("build"); time.sleep(2)
+        used = []
+        for number in range(2, 16):
+            switches, began = t.count("switch"), time.monotonic()
+            t.run("arm")
+            enter = began + 1.9 + (number - 2) * 0.02
+            while time.monotonic() < enter:
+                t.read(enter - time.monotonic())
+            t.type("build\r"); t.until(f"built {number}"); t.until("133;B;"); t.until("\x07")
+            used.append(t.count("switch") - switches)
+            time.sleep(0.5)
+        print("\nused, as Enter comes 20 ms later each time:", used)
+        self.assertEqual(t.say('"$(wc -l < ticks) $(sort -u built | wc -l) $(wc -l < built)" $n'), "15 15 15 15")
+        self.assertTrue(0 < sum(used) < len(used), "Enter was never close to the write")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1, warnings="ignore")
