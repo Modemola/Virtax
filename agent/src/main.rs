@@ -1,0 +1,106 @@
+//! Runs inside the machine and says whether the machine did anything of its own.
+//!
+//! It reads one order a line and answers one line each:
+//!
+//! - `mark ID`: takes a baseline. Answers `marked ID`. From then on it says `changed ID WHY`, once, when it sees a change.
+//! - `hold ID`: freezes every process, compares with the baseline and answers `held ID same` or `held ID WHY`. Frozen
+//!   processes go on by themselves after a few seconds without a word, in case the one who asked is gone.
+//! - `release`: lets them go on. Answers `released`.
+//! - `condemn`: they never go on: another machine took this one's place. Answers `condemned`.
+//! - `outside ID`: whether anything was sent out since the baseline. Answers `outside ID no` or `outside ID WHY`.
+//!
+//! What the person's own shell does is not a change: it only edits the line. Its children count.
+
+mod changes;
+mod files;
+mod processes;
+
+use std::io::{self, Write};
+use std::time::{Duration, Instant};
+
+use changes::Watch;
+
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+const FROZEN_MOST: Duration = Duration::from_secs(5);
+
+fn say(line: &str) {
+    let mut out = io::stdout().lock();
+    let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+}
+
+fn main() -> io::Result<()> {
+    let mut arguments = std::env::args().skip(1);
+    let shell_pid_file = arguments.next().unwrap_or_else(|| "/.already/shell".to_owned());
+    let root = arguments.next().unwrap_or_else(|| "/".to_owned());
+    let mut watch = Watch::new(root.into(), shell_pid_file.into())?;
+    let mut frozen: Option<(processes::Frozen, Instant)> = None;
+    let mut said = true;
+    let mut looked = Instant::now();
+    let mut input = Vec::new();
+    say("ready");
+    loop {
+        let mut wait = [
+            libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: watch.files_fd(), events: if said { 0 } else { libc::POLLIN }, revents: 0 },
+        ];
+        // SAFETY: two valid entries for the length given.
+        let ready = unsafe { libc::poll(wait.as_mut_ptr(), 2, LOOK_EVERY.as_millis() as i32) };
+        if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return Err(io::Error::last_os_error());
+        }
+        if wait[0].revents != 0 {
+            let mut buffer = [0_u8; 4096];
+            // SAFETY: the buffer is valid for its length.
+            let got = unsafe { libc::read(0, buffer.as_mut_ptr().cast(), buffer.len()) };
+            if got <= 0 {
+                return Ok(());
+            }
+            input.extend_from_slice(&buffer[..got as usize]);
+        }
+        while let Some(end) = input.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = input.drain(..=end).collect();
+            let line = String::from_utf8_lossy(&line);
+            let mut words = line.split_whitespace();
+            match (words.next(), words.next()) {
+                (Some("mark"), Some(id)) => {
+                    frozen = None;
+                    watch.mark(id)?;
+                    said = false;
+                    say(&format!("marked {id}"));
+                }
+                (Some("hold"), Some(id)) => {
+                    let held = watch.freeze();
+                    let why = watch.change(id, true).unwrap_or_else(|| "same".to_owned());
+                    frozen = Some((held, Instant::now()));
+                    say(&format!("held {id} {why}"));
+                }
+                (Some("release"), _) => {
+                    frozen = None;
+                    say("released");
+                }
+                (Some("condemn"), _) => {
+                    if let Some((held, _)) = frozen.take() {
+                        std::mem::forget(held);
+                    }
+                    say("condemned");
+                }
+                (Some("outside"), Some(id)) => {
+                    let why = watch.outside(id).unwrap_or_else(|| "no".to_owned());
+                    say(&format!("outside {id} {why}"));
+                }
+                _ => say("what?"),
+            }
+        }
+        if frozen.as_ref().is_some_and(|(_, since)| since.elapsed() > FROZEN_MOST) {
+            frozen = None;
+        }
+        if !said && frozen.is_none() && (wait[1].revents != 0 || looked.elapsed() >= LOOK_EVERY) {
+            looked = Instant::now();
+            let id = watch.id().to_owned();
+            if let Some(why) = watch.change(&id, false) {
+                said = true;
+                say(&format!("changed {id} {why}"));
+            }
+        }
+    }
+}

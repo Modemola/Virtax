@@ -1,0 +1,169 @@
+"""The agent against real processes and files. It freezes everything it can see, so it runs in a PID namespace of its own.
+
+    python3 tests/agent_test.py target/x86_64-unknown-linux-musl/release/already-agent
+"""
+import fcntl, os, select, signal, socket, struct, subprocess, sys, tempfile, time, unittest, warnings
+
+INSIDE = "ALREADY_INSIDE"
+
+
+class Agent:
+    def __init__(self, binary, root, shell):
+        pid_file = tempfile.NamedTemporaryFile("w", delete=False)
+        pid_file.write(str(shell)); pid_file.close()
+        self.process = subprocess.Popen([binary, pid_file.name, root], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.held = b""
+        assert self.read() == "ready"
+
+    def read(self, wait=3):
+        end = time.time() + wait
+        while b"\n" not in self.held:
+            if not select.select([self.process.stdout], [], [], max(0, end - time.time()))[0]:
+                return None
+            self.held += os.read(self.process.stdout.fileno(), 4096)
+        line, self.held = self.held.split(b"\n", 1)
+        return line.decode()
+
+    def ask(self, line):
+        self.process.stdin.write((line + "\n").encode()); self.process.stdin.flush()
+        answer = {"mark": "marked", "outside": "outside"}[line.split()[0]]
+        while (said := self.read()) and not said.startswith(answer):
+            pass  # a change it spoke of before it read the order
+        return said
+
+
+# The test itself plays the shell, whose own doings are not changes. A helper holds and releases in its place, since the
+# agent freezes the test too: the orders are written together, and the answers are read after the release.
+class Test(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        os.makedirs(f"{self.dir}/a/b")
+        open(f"{self.dir}/a/b/file", "w").write("x" * 4096)
+        self.children = []
+        self.agent = None
+
+    def tearDown(self):
+        for child in self.children:
+            child.kill(); child.wait()
+        if self.agent:
+            self.agent.process.kill(); self.agent.process.wait()
+
+    def child(self, code):
+        process = subprocess.Popen([sys.executable, "-c", f"import os,sys,time,mmap\nD={self.dir!r}\n" + code],
+                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        self.children.append(process)
+        time.sleep(0.25)
+        return process
+
+    def start(self):
+        self.agent = Agent(sys.argv[1], self.dir, os.getpid())
+        self.assertEqual(self.agent.ask("mark 1"), "marked 1")
+
+    def hold(self, wanted_id="1"):
+        self.agent.process.stdin.write(f"hold {wanted_id}\nrelease\n".encode()); self.agent.process.stdin.flush()
+        while not (said := self.agent.read()).startswith("held"):
+            pass
+        self.assertEqual(self.agent.read(), "released")
+        return said
+
+    def test_a_quiet_machine_is_the_same(self):
+        self.child("while True: time.sleep(0.01)")  # it runs, but does nothing anyone could see
+        self.start()
+        time.sleep(0.7)
+        self.assertEqual(self.hold(), "held 1 same")
+
+    def test_reading_is_not_a_change(self):
+        self.start()
+        open(f"{self.dir}/a/b/file").read(); os.listdir(self.dir)
+        self.assertEqual(self.hold(), "held 1 same")
+
+    def test_each_way_to_change_a_file(self):
+        f = f"{self.dir}/a/b/file"
+        ways = {
+            "write": lambda: open(f, "a").write("y"), "create": lambda: open(f + "2", "w").close(),
+            "remove": lambda: os.remove(f + "2"), "rename": lambda: os.rename(f, f + "3"),
+            "mode": lambda: os.chmod(f + "3", 0o600), "folder": lambda: os.mkdir(f"{self.dir}/new"),
+            "in the new folder": lambda: open(f"{self.dir}/new/x", "w").close(),
+        }
+        self.start()
+        for number, (name, way) in enumerate(ways.items(), 1):
+            with self.subTest(name):
+                self.agent.ask(f"mark {number}")
+                way()
+                self.assertIn("file " + self.dir, self.hold(number))
+
+    def test_a_write_through_a_mapping_is_seen(self):
+        child = self.child("f=open('/var/tmp/already-map','w+b'); f.truncate(4096); f.flush()\n"
+                           "m=mmap.mmap(f.fileno(),4096); sys.stdin.read(1); m[0:1]=b'z'; time.sleep(60)")
+        self.start()
+        child.stdin.write(b"g"); child.stdin.flush(); time.sleep(0.2)
+        self.assertIn("wrote", self.hold())
+
+    def test_a_process_that_starts_ends_or_writes_is_seen(self):
+        for name, code, word in [("ends", "sys.stdin.read(1)", "ended"),
+                                 ("writes", "sys.stdin.read(1); print('x', flush=True); time.sleep(60)", "wrote"),
+                                 ("starts", "sys.stdin.read(1); os.fork(); time.sleep(60)", "started")]:
+            with self.subTest(name):
+                child = self.child(code)
+                self.start()
+                child.stdin.write(b"g"); child.stdin.flush(); time.sleep(0.2)
+                self.assertIn(word, self.hold())
+                self.tearDown(); self.children = []
+
+    def test_it_speaks_up_by_itself_once(self):
+        self.start()
+        open(f"{self.dir}/x", "w").close()
+        self.assertTrue(self.agent.read().startswith("changed 1 file"))
+        open(f"{self.dir}/y", "w").close()
+        self.assertIsNone(self.agent.read(0.6))
+
+    def test_a_change_undone_is_still_a_change(self):
+        self.start()
+        open(f"{self.dir}/x", "w").close(); os.remove(f"{self.dir}/x")
+        self.assertNotIn("same", self.hold())
+
+    def test_an_unknown_baseline_is_a_change(self):
+        self.start()
+        self.assertNotIn("same", self.hold("7"))
+
+    def test_held_processes_stand_still_and_go_on(self):
+        self.child("open(D+'/n','w').close()\nn=0\nwhile True:\n n+=1; open(D+'/n','w').write(str(n)); time.sleep(0.001)")
+        self.start()
+        pid = self.children[0].pid
+        # Nobody releases: they go on by themselves, this test included.
+        began = time.monotonic()
+        self.agent.process.stdin.write(b"hold 1\n"); self.agent.process.stdin.flush()
+        time.sleep(0.5)
+        stood = time.monotonic() - began
+        self.assertGreater(stood, 4.5)
+        time.sleep(0.2)
+        self.assertNotIn("T", open(f"/proc/{pid}/stat").read().split(") ")[1][0])
+
+    def test_what_was_stopped_stays_stopped(self):
+        child = self.child("time.sleep(60)")
+        child.send_signal(signal.SIGSTOP); time.sleep(0.1)
+        self.start(); self.hold(); time.sleep(0.1)
+        self.assertEqual(open(f"/proc/{child.pid}/stat").read().split(") ")[1][0], "T")
+
+    def test_what_is_sent_out_is_seen(self):
+        # A device of its own, so that something can be sent at all.
+        tap = os.open("/dev/net/tun", os.O_RDWR)
+        fcntl.ioctl(tap, 0x400454CA, struct.pack("16sH22x", b"already0", 0x1001))
+        subprocess.check_call("ip addr add 10.77.0.1/24 dev already0; ip link set already0 up", shell=True)
+        time.sleep(0.3)
+        while select.select([tap], [], [], 1.5)[0]:
+            os.read(tap, 2048)  # what the kernel says as the device comes up
+        self.start()
+        self.assertEqual(self.agent.ask("outside 1"), "outside 1 no")
+        out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); out.sendto(b"x", ("10.77.0.2", 9)); os.read(tap, 2048)  # a tap counts what is read from it
+        self.assertEqual(self.agent.ask("outside 1"), "outside 1 something was sent")
+
+
+if __name__ == "__main__":
+    if not os.environ.get(INSIDE):
+        os.environ[INSIDE] = "1"
+        # A PID and a network namespace of its own; init there is a shell that only waits.
+        sys.exit(subprocess.call(["unshare", "--pid", "--net", "--fork", "--mount-proc", "sh", "-c",
+            '"$@"; exit $?', "sh", sys.executable, *sys.argv]))
+    warnings.simplefilter('ignore')
+    unittest.main(warnings='ignore', argv=sys.argv[:1])

@@ -1,0 +1,49 @@
+# Already: plan for the switch and the safety check
+
+Already runs your next command in a copy of your machine before you ask for it. When you press Enter on that very
+command, your terminal goes on inside the copy, where it has already run. This plan covers the two parts that decide
+whether the idea holds: **the switch** and **the safety check**.
+
+## The two promises
+
+1. **Nothing is lost.** After a switch the screen, folder, variables, background jobs and running programs are what they
+   would have been had the command run here.
+2. **A stale copy is never used.** If the original did anything of its own after the copy was made, or the copy tried
+   to reach the outside, the copy is thrown away and the command runs normally.
+
+When in doubt, Already runs the command normally. A wrong "no" costs time; a wrong "yes" would cost trust.
+
+## How the switch works
+
+- Virtax keeps a named terminal in the machine's own memory, so a copy has the same terminal, shell and history.
+- The shell marks each prompt, and answers a private key with the line being edited. On Enter, Already sends that key
+  first, to learn what the line really is after any editing, completion or history search.
+- Answering the key clears the line in both terminals. That gives a point where both screens are the same: show the
+  original up to its answer, and the copy from its own answer on.
+
+## How the safety check works
+
+An agent in the machine takes a baseline before the copy is made. On Enter it freezes the original's processes and
+then compares, so nothing can change between the check and the switch:
+
+| Seen | How |
+|---|---|
+| Files made, changed, moved or removed | inotify on every directory |
+| Processes that wrote anything, started or ended | `/proc/*/io`, `/proc/*/stat` |
+| Traffic with the outside | `/proc/net/dev` |
+
+The copy starts with no way out, and one that tried to reach the outside is not used.
+
+## Pieces, each with its tests
+
+1. `core`: marks in the terminal's output, guessing, and every decision, without any I/O. Unit tests, and random orders
+   of events checked against the promises.
+2. `agent`: the static program in the machine. Tested on real processes and files.
+3. `shell`: the bash hooks. Tested by switching between two real shells and comparing screens.
+4. `already`: the terminal, joined to Virtax.
+5. End to end on a real Virtax cluster: right and wrong guesses, and each reason to refuse a copy.
+
+## Not in this part
+
+Holding a guessed command at the network until Enter (it is thrown away for now), better guessing, several guesses at
+once, and shells other than bash.
