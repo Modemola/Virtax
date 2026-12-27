@@ -17,5 +17,9 @@ jobs:
           cargo build --release --target x86_64-unknown-linux-musl -p already-agent
           ALREADY_AGENT=$PWD/$to/already-agent cargo build --release --target x86_64-unknown-linux-musl -p already
           cd $to && ./already --version && ldd ./already 2>&1 | grep -q "statically linked" && sha256sum already > already.sha256
-      - run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes target/x86_64-unknown-linux-musl/release/already target/x86_64-unknown-linux-musl/release/already.sha256
+      - run: |
+          cd target/x86_64-unknown-linux-musl/release
+          # The release is there already when it was made on GitHub's page, which makes the tag too.
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" already already.sha256 --clobber
         env: { GH_TOKEN: "${{ github.token }}" }

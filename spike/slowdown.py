@@ -47,10 +47,10 @@ def run(kind):
         if kind.startswith("copy"): t = time.monotonic(); vx("disk", "wait", d); at = copy(p, d); note += f", copy answers {time.monotonic() - t:.2f} s"
         if kind == "copy-rest": time.sleep(20)
         if kind == "copy-alone": vx("machine", "stop", m, "--force")
-    if kind == "captured-drop": drop()
     for _ in range(50):
         if "running" in vx("machine", "get", at): break
         time.sleep(0.1)
+    if kind == "captured-drop": drop()
     print(f"{kind:14} after ", work(at, "restore"), note, flush=True); print(f"{kind:14} again ", work(at, "migrate", "restore"), flush=True)
     for x in {m, at}: vx("machine", "stop", x, "--force")
 for kind in sys.argv[1:]: run(kind)
