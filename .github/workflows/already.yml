@@ -39,4 +39,9 @@ jobs:
           DISK=$(vx disk from-image docker.io/library/python:3.12-slim --name python | grep -oE 'dsk_[0-9a-f]+' | head -1); export DISK
           vx disk wait "$DISK"
           export ALREADY=$PWD/target/release/already AGENT=$PWD/target/x86_64-unknown-linux-musl/release/already-agent
-          python3 tests/e2e_test.py
+          # The one that measures runs alone; the rest side by side.
+          python3 tests/e2e_test.py Test.test_1_right_guesses_one_after_another || bad=1
+          python3 tests/e2e_test.py -k test_2 -k test_4 -k test_6 > one.txt 2>&1 & one=$!
+          python3 tests/e2e_test.py -k test_3 -k test_5 -k test_7 > two.txt 2>&1 & two=$!
+          wait $one || bad=1; wait $two || bad=1
+          cat one.txt two.txt; exit ${bad:-0}

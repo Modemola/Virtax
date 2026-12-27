@@ -155,6 +155,16 @@ class Test(unittest.TestCase):
             os.read(tap, 2048)  # what the kernel says as the device comes up
         self.start()
         self.assertEqual(self.agent.ask("outside 1"), "outside 1 no")
+        # The kernel's own housekeeping, such as looking for a router, is nobody's doing.
+        raw = socket.socket(socket.AF_PACKET, socket.SOCK_RAW); raw.bind(("already0", 0))
+        raw.send(b"\xff" * 6 + b"\x02" * 6 + b"\x08\x06" + bytes(28))  # "whose is this address?"
+        packets = len(os.read(tap, 2048))
+        self.assertGreater(packets, 0)
+        self.assertEqual(self.agent.ask("outside 1"), "outside 1 no")
+        # Nor is talk between the machine's own programs.
+        inside = socket.create_server(("127.0.0.1", 0)); socket.create_connection(inside.getsockname()).close()
+        self.assertEqual(self.agent.ask("outside 1"), "outside 1 no")
+        self.assertEqual(self.hold(), "held 1 same")
         out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); out.sendto(b"x", ("10.77.0.2", 9)); os.read(tap, 2048)  # a tap counts what is read from it
         self.assertEqual(self.agent.ask("outside 1"), "outside 1 something was sent")
 
