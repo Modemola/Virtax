@@ -40,16 +40,16 @@ Whole sessions of work, about 20 commands each, on machines of GitHub's (`measur
 guesses go wrong, and all waiting counts, also what copies cost. The scripts and pauses are ours: a person's vary the same
 way, but yours are not these.
 
-| | waited in a plain terminal | with Already, over nine runs, each on a machine of its own |
+| | waited in a plain terminal | with Already, over twelve runs, each on a machine of its own |
 |---|---|---|
-| change code, run its tests | 5.5 to 8.8 s | **51 to 53% less** |
-| change C, build it, run it | 18 to 30 s | **23 to 28% less** |
+| change code, run its tests | 4.8 to 8.8 s | **49 to 53% less** |
+| change C, build it, run it | 18 to 30 s | **22 to 28% less** |
 | try a database migration until it is right | 35 to 50 s | **19 to 43% less** |
-| look around, hardly anything twice | 15 to 18 s | 4% less to 3% more over three runs: noise, no copy was made |
+| look around, hardly anything twice | 15 to 18 s | 4% less to 3% more over four runs: noise, no copy was made |
 
-The recording above is the kindest case, three commands given one right after the other after a pause of 12 s. Over nine
-runs, two rounds of it took 17.8 to 24.1 s of waiting plainly, 16.4 to 20.6 s with one step ahead, and 8.4 to 13.3 s with
-three.
+The recording above is the kindest case, three commands given one right after the other after a pause of 12 s. Over twelve
+runs, two rounds of it took 17.8 to 24.1 s of waiting plainly, 16.4 to 20.6 s with one step ahead, and 7.7 to 13.3 s
+with three.
 
 These are machines within GitHub's machines, where a copy costs far more than on a server of your own: see below.
 
@@ -57,11 +57,14 @@ These are machines within GitHub's machines, where a copy costs far more than on
 
 1. **Nothing is lost.** What you typed and what was on the screen carry over the switch.
 2. **An outdated copy is never used.** On Enter every process of your machine is stopped, and it is compared with how it
-   was when the copy was made. Only then does the terminal move. A copy cannot reach the network; one that tried is not
+   was when the copy was made. Only when it says it was held still all along does the terminal move. A copy cannot reach the network; one that tried is not
    used, and what it said is not shown.
 
 How both work is in [docs/PLAN.md](docs/PLAN.md). In the tests something writes a file at about the moment of Enter, from
-150 ms before it to 190 ms after: every write that was seen was kept.
+150 ms before it to 190 ms after: every write that was seen was kept. And Already is killed at nine steps of making a copy
+and of a switch, and at six moments around Enter: each time the command had run once or not at all, the shell went on,
+and the next start cleared what was left. If all of it is killed for good, copies stay until then: `vx machine list`
+shows them, with `-already-` in their names.
 
 ## What it uses of virtax
 
@@ -85,7 +88,7 @@ How both work is in [docs/PLAN.md](docs/PLAN.md). In the tests something writes 
   host, and how long you pause, and makes copies only when the whole chain should come sooner. If you never pause, it does
   nothing. If your machine is never at rest, it soon stops trying. It can still be wrong: single commands in the sessions
   above took up to 2.1 s longer than plainly.
-- From Enter to the result it is mostly 10 to 40 ms here, but not always: once it was 885 ms.
+- From Enter to the result it is mostly 10 to 40 ms here, but not always: twice it was longer, 474 and 885 ms.
 - It guesses what followed the last command or two before, from what it saw and from the shell's own history. What it
   learned is kept in `~/.local/state/already`, for you alone to read; a command begun with a space is not kept.
 - **A command that needs the network runs when you press Enter**, not before. We tried to hold one at the network until then:
