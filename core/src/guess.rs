@@ -91,7 +91,9 @@ impl History {
 
     /// What the first write to a page costs in a copy here, in nanoseconds.
     pub fn page_costs(&mut self, nanoseconds: u64) {
-        self.page_costs = Some(nanoseconds as f64 / 1e6);
+        // The least there was: the rest is from a host that had other things to do.
+        let costs = nanoseconds as f64 / 1e6;
+        self.page_costs = Some(self.page_costs.map_or(costs, |it| it.min(costs)));
     }
 
     /// A copy found that this line needs the network.
@@ -562,6 +564,7 @@ mod tests {
         }
         assert_eq!(history.next(&[], 1, 0), Some("restore"));
         // At 25 microseconds a page it would take 5 s more.
+        history.page_costs(90_000);
         history.page_costs(25_000);
         assert_eq!(history.next(&[], 1, 0), None);
         // On a host where a page costs 2 it takes 0.4 s more, while the person thinks for 3.

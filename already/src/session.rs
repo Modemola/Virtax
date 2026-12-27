@@ -296,7 +296,7 @@ impl Session {
                 Some(Event::Counted(said.next()?.ok()?, said.next()?.ok()?))
             }
             "cost" if from == id => {
-                self.note("page costs", &format!(",\"copy\":{id},\"ns\":{why}"));
+                self.note("page costs", &format!(",\"in\":{id},\"ns\":{why}"));
                 Some(Event::PageCosts(why.parse().ok()?))
             }
             "outside" if from == id => Some(Event::CopyKept(id, why == "no")),

@@ -397,7 +397,7 @@ print("files", took(files), "database", took(database), "s;")
         print(f"\nbefore a switch: {before[1:]}\n   right after it: {after}")
 
 
-    def chain(self, third="three() { python3 -c 'import time; time.sleep(1)'; echo 3 >> /root/steps; echo did three; }"):
+    def chain(self, third="three() { python3 -c 'import time; time.sleep(1)'; echo 3 >> /root/steps; echo did three; }", stay=3):
         """A terminal after `one`, `two`, `three`, `zero`, where all three have run ahead, each in a copy of the last."""
         self.terminal = t = Terminal(self.machine, self.state)
         t.until("133;B;1\x07", 30)
@@ -408,7 +408,7 @@ print("files", took(files), "database", took(database), "s;")
             t.run(line, think=2)
         t.run(": 0"); t.run("rm steps; k="); t.run("zero")
         end = time.monotonic() + 25
-        while len(self.alive(t)) < 3 or not t.read_quiet(1.5):
+        while t.count("ahead") < 3 or len(self.alive(t)) != stay or not t.read_quiet(1.5):
             self.assertLess(time.monotonic(), end, t.events())
         return t
 
@@ -447,7 +447,7 @@ print("files", took(files), "database", took(database), "s;")
     def test_c4_a_step_that_reaches_out_waits_for_its_enter(self):
         reach = ("three() { sleep 1; python3 -c \"import socket; socket.create_connection(('1.1.1.1',443),1)\" 2>/dev/null"
                  " && r=reached || r=cut-off; echo 3 >> /root/steps; echo did three $r; }")
-        t = self.chain(third=reach)
+        t = self.chain(third=reach, stay=2)  # the third goes as soon as it ends
         t.run("one"); t.run("two")
         self.assertEqual(t.count("switch"), 2, t.events())
         t.type("three\r"); t.until("did three reached"); t.until("133;B;"); t.until("\x07")
