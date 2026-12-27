@@ -26,7 +26,7 @@ print("migrated", db.execute("select count(vat) from orders").fetchone()[0], "or
 '''
 
 LOOP = ("python3 restore.py", "python3 migrate.py", "python3 report.py")
-THINK = float(os.environ.get("THINK", 3))  # seconds before each command
+THINK = (12, 1, 1)  # seconds before each of them: once for longer, then one after the other
 REPORT = '''import sqlite3
 db = sqlite3.connect("shop.db")
 for _ in range(6): rows = db.execute("select substr(day, 1, 7) month, count(*), sum(vat) from orders group by month order by month").fetchall()
@@ -61,8 +61,8 @@ def record(kind):
         while time.monotonic() < end:
             t.read(end - time.monotonic())
     for _ in range(2):
-        for line in LOOP:
-            pause(THINK)
+        for line, think in zip(LOOP, THINK):
+            pause(think)
             for key in line:
                 t.type(key); pause(typing.uniform(0.04, 0.11))
             t.type("\r"); start = time.monotonic()
