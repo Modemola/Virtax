@@ -46,13 +46,12 @@ struct Held {
 }
 
 impl Held {
-    /// None when the machine holds no command of that name.
-    async fn of(client: &Client, machine: &MachineId, name: &str) -> Result<Option<Self>, virtax::Error> {
+    /// Gives again what it wrote after its first `had` bytes. None when the machine holds no command of that name.
+    async fn of(client: &Client, machine: &MachineId, name: &str, had: u64) -> Result<Option<Self>, virtax::Error> {
         let (typed, given) = mpsc::channel(256);
-        // "Had everything": the join then goes on from now.
         let joined = client
             .machine(machine)
-            .join_again(name, u64::MAX, &KeptInput::new(), ReceiverStream::new(given))
+            .join_again(name, had, &KeptInput::new(), ReceiverStream::new(given))
             .await;
         let gone = |error: &virtax::Error| matches!(error, virtax::Error::Missing(virtax::Missing::NoSuchExec { .. }));
         let mut wrote = match joined {
@@ -72,20 +71,30 @@ impl Held {
     }
 }
 
+/// Had everything: a join then goes on from now.
+const NOW: u64 = u64::MAX;
+
+/// Whether a command of that name still runs. One that has ended is remembered for a while, and its end comes at once.
+async fn runs(client: &Client, machine: &MachineId, name: &str) -> Result<bool, virtax::Error> {
+    let Some(mut held) = Held::of(client, machine, name, NOW).await? else { return Ok(false) };
+    let next = tokio::time::timeout(Duration::from_millis(200), held.wrote.next()).await;
+    Ok(!matches!(next, Ok(Some(Ok(Written::Exited(_))) | None)))
+}
+
 impl World {
-    /// Goes into a machine: takes up the session there is, or starts one.
+    /// Goes into a machine: takes up the session there is, or starts one. True when it took one up.
     pub async fn enter(
         client: &Client,
         machine: Machine,
         size: Terminal,
         agent: &std::path::Path,
         heard: &mpsc::Sender<Heard>,
-    ) -> Result<Self, Failed> {
+    ) -> Result<(Self, bool), Failed> {
         let handle = client.machine(&machine.id);
-        // Each is taken up if the machine holds it, and started if not; any other failure is told.
-        let held = Held::of(client, &machine.id, SHELL).await?;
-        let agent_held = Held::of(client, &machine.id, AGENT).await?;
-        if held.is_none() || agent_held.is_none() {
+        // Each is taken up if it runs there, and started if not; any other failure is told.
+        let shell_runs = runs(client, &machine.id, SHELL).await?;
+        let agent_runs = runs(client, &machine.id, AGENT).await?;
+        if !agent_runs {
             let program =
                 std::fs::read(agent).map_err(|e| format!("cannot read the agent {}: {e}", agent.display()))?;
             handle.fs().mkdir("/.already", Some(0o755)).await?;
@@ -95,11 +104,12 @@ impl World {
                 handle.fs().write(path, tokio_stream::once(bytes), Some(mode), None).await?;
             }
         }
+        // All it still has of what was written, from the beginning: that draws the screen again, and its marks say
+        // whether the shell is at a prompt.
+        let held = if shell_runs { Held::of(client, &machine.id, SHELL, 0).await? } else { None };
+        let agent_held = if agent_runs { Held::of(client, &machine.id, AGENT, NOW).await? } else { None };
         let shell = match held {
             Some(held) => {
-                // Two sizes one after the other have the shell, or the program in it, draw its screen again.
-                let smaller = Terminal::new(size.columns, size.rows.saturating_sub(1).max(1));
-                let _ = held.typed.send(Typed::Resize(smaller)).await;
                 let _ = held.typed.send(Typed::Resize(size)).await;
                 listen_shell(0, held.wrote, heard.clone());
                 held.typed
@@ -128,7 +138,7 @@ impl World {
                 agent
             }
         };
-        Ok(Self { id: 0, machine, point: None, shell, agent })
+        Ok((Self { id: 0, machine, point: None, shell, agent }, shell_runs))
     }
 
     /// Takes up the terminal and the agent a machine holds, from what they write next.
@@ -140,8 +150,8 @@ impl World {
         heard: &mpsc::Sender<Heard>,
     ) -> Result<Self, virtax::Error> {
         let missing = |name: &str| virtax::Error::Missing(virtax::Missing::NoSuchExec { exec: name.to_owned() });
-        let shell = Held::of(client, &machine.id, SHELL).await?.ok_or_else(|| missing(SHELL))?;
-        let agent = Held::of(client, &machine.id, AGENT).await?.ok_or_else(|| missing(AGENT))?;
+        let shell = Held::of(client, &machine.id, SHELL, NOW).await?.ok_or_else(|| missing(SHELL))?;
+        let agent = Held::of(client, &machine.id, AGENT, NOW).await?.ok_or_else(|| missing(AGENT))?;
         listen_shell(id, shell.wrote, heard.clone());
         listen_agent(id, agent.wrote, heard.clone());
         Ok(Self { id, machine, point, shell: shell.typed, agent: agent.typed })

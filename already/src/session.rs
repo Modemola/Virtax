@@ -35,6 +35,9 @@ fn settle(place: &PathBuf, machine: &str) -> std::io::Result<()> {
     fs::rename(new, place)
 }
 
+/// How long what a session wrote before may still be arriving, once it is taken up again.
+const REPLAY: Duration = Duration::from_millis(300);
+
 struct Run {
     /// When its Enter was typed, and when its command ended.
     began: Instant,
@@ -72,7 +75,7 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
     let (heard, mut hears) = mpsc::channel(1024);
     let (made, mut makes) = mpsc::channel(16);
     let (timers, mut times) = mpsc::channel(64);
-    let now = World::enter(client, machine, size, &options.agent, &heard).await?;
+    let (now, again) = World::enter(client, machine, size, &options.agent, &heard).await?;
     let mut session = Session {
         client: client.clone(),
         began: options.machine,
@@ -102,6 +105,8 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
     let why = loop {
         let event = tokio::select! {
             typed = keys.recv() => match typed {
+                // The terminal's answers to questions in what is shown again were given long ago.
+                Some(bytes) if again && bytes.starts_with(b"\x1b") && session.start.elapsed() < REPLAY => None,
                 Some(bytes) => {
                     session.entered = Instant::now();
                     Some(Event::Typed(bytes))
