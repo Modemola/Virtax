@@ -77,12 +77,12 @@ class Terminal:
         """Waits until the copy made last has run its command for so many seconds."""
         end = time.monotonic() + wait
         while time.monotonic() < end:
-            last = [e for e in self.events() if "copy" in e and e["what"] != "warm"][-1:]
+            last = [e for e in self.events() if "copy" in e][-1:]
             if last and last[0]["what"] == "ahead":
                 until = time.monotonic() + needs
                 while time.monotonic() < until:
                     self.read(until - time.monotonic())
-                if [e for e in self.events() if "copy" in e and e["what"] != "warm"][-1:] == last:
+                if [e for e in self.events() if "copy" in e][-1:] == last:
                     return
             self.read(0.02)
         raise AssertionError(f"no copy ran ahead: {self.events()}")
@@ -281,10 +281,9 @@ class Test(unittest.TestCase):
         self.assertEqual(t.say('"$(sort -u built | wc -l) $(wc -l < built)" $n'), f"{tries + 1} {tries + 1} {tries + 1}")
         self.assertEqual((used[:3], used[-3:]), ([1] * 3, [0] * 3), "used before the write, and not after it")
 
-    def slowdown(self, warm):
-        os.environ["ALREADY_WARM"] = warm
+    def test_9_how_fast_a_machine_is_after_a_switch(self):
+        """Not a promise, a measure: the same work before a switch and after it."""
         self.terminal = t = Terminal(self.machine, self.state)
-        del os.environ["ALREADY_WARM"]
         t.until("133;B;1\x07", 30)
         vx("machine", "fs", "write", self.machine, "/root/measure.py", give=b"""
 import os, random, sqlite3, time
@@ -308,14 +307,7 @@ print("files", took(files), "database", took(database), "s;")
         t.run("echo edit"); t.run("build"); t.run("echo edit"); t.ran_ahead(5); t.run("build")
         self.assertEqual(t.count("switch"), 1, t.events())
         after = [measure(n) for n in range(3, 6)]
-        print(f"\nwarm {warm} MiB. before a switch: {before[1:]}\n   right after it: {after}")
-
-    def test_9_how_fast_a_machine_is_after_a_switch_warmed(self):
-        """Not a promise, a measure: the same work before a switch and after it."""
-        self.slowdown("1024")
-
-    def test_9_how_fast_a_machine_is_after_a_switch_cold(self):
-        self.slowdown("0")
+        print(f"\nbefore a switch: {before[1:]}\n   right after it: {after}")
 
 
 if __name__ == "__main__":

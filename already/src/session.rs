@@ -38,9 +38,6 @@ fn settle(place: &PathBuf, machine: &str) -> std::io::Result<()> {
 /// How long what a session wrote before may still be arriving, once it is taken up again.
 const REPLAY: Duration = Duration::from_millis(300);
 
-/// In MiB, unless ALREADY_WARM says otherwise. It is memory of the host's that a copy takes for itself.
-const WARM: u64 = 1024;
-
 struct Run {
     /// When its Enter was typed, and when its command ended.
     began: Instant,
@@ -58,10 +55,6 @@ struct Session {
     runs: HashMap<CopyId, Run>,
     /// Without an agent nothing can be checked, so nothing is guessed.
     blind: bool,
-    /// How much of a copy's free memory is touched ahead, in MiB.
-    warm: u64,
-    /// The same while the guess still runs there.
-    early: u64,
     heard: mpsc::Sender<Heard>,
     made: mpsc::Sender<(CopyId, Result<World, Failed>)>,
     timers: mpsc::Sender<Timer>,
@@ -92,14 +85,6 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
         making: None,
         runs: HashMap::new(),
         // For comparing: the same terminal, that never guesses.
-        warm: std::env::var("ALREADY_WARM")
-            .ok()
-            .and_then(|most| most.parse().ok())
-            .unwrap_or(WARM),
-        early: std::env::var("ALREADY_EARLY")
-            .ok()
-            .and_then(|most| most.parse().ok())
-            .unwrap_or(0),
         blind: std::env::var_os("ALREADY_NEVER").is_some(),
         heard,
         made,
@@ -148,15 +133,8 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
         };
         let Some(event) = event else { continue };
         brain.at(session.start.elapsed().as_millis() as u64);
-        let actions = brain.on(event);
-        // Taken over before it was warm, and not copied again, which would end it: now is the time.
-        let settled = actions.iter().any(|a| matches!(a, Action::Adopt(_)))
-            && !actions.iter().any(|a| matches!(a, Action::Fork(_)));
-        for action in actions {
+        for action in brain.on(event) {
             session.act(action).await?;
-        }
-        if settled && session.warm > 0 {
-            session.now.agent(format!("warm {}", session.warm)).await;
         }
     };
     drop(raw);
@@ -304,9 +282,6 @@ impl Session {
                     self.note("ahead", &format!(",\"copy\":{id}"));
                 }
                 if let Some(copy) = self.copies.get(&id) {
-                    if bytes == b"\r" && self.early > 0 {
-                        copy.agent(format!("warm {}", self.early)).await;
-                    }
                     copy.shell(Typed::Chunk(bytes)).await;
                 }
             }
@@ -317,12 +292,6 @@ impl Session {
                 self.runs.remove(&id);
                 if let Some(copy) = self.copies.remove(&id) {
                     self.clear(copy);
-                }
-            }
-            Action::Warm(id) => {
-                if let Some(copy) = self.copies.get(&id).filter(|_| self.warm > 0) {
-                    copy.agent(format!("warm {}", self.warm)).await;
-                    self.note("warm", &format!(",\"copy\":{id}"));
                 }
             }
             Action::Hold(id) => self.now.agent(format!("hold {id}")).await,

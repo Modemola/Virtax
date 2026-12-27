@@ -30,7 +30,6 @@ def record(kind):
     test = Test("test_1_right_guesses_one_after_another"); test._testMethodName = f"demo-{kind}"; test.setUp()
     for name, text in (("restore.py", RESTORE), ("migrate.py", MIGRATE)):
         vx("machine", "fs", "write", test.machine, f"/root/{name}", give=text.encode())
-    os.environ["ALREADY_EARLY"] = "300" if kind == "early" else "0"
     if kind == "plain":
         os.environ["ALREADY_NEVER"] = "1"  # the same terminal, that never guesses
     test.terminal = t = Terminal(test.machine, test.state)
@@ -67,7 +66,7 @@ def record(kind):
     print(kind, "; ".join(f"{line}: {wait:.3f} s" for line, wait in waits), f"; {t.count('switch')} switches", flush=True)
     at = {(e["what"], e.get("copy")): e["at_ms"] for e in t.events()}
     for copy in range(1, 1 + t.count("copy")):
-        steps = [(what, at[what, copy] - at["copy", copy]) for what in ("copied", "ahead", "warm", "switch") if (what, copy) in at]
+        steps = [(what, at[what, copy] - at["copy", copy]) for what in ("copied", "ahead", "switch") if (what, copy) in at]
         print(f"   copy {copy}, ms after it was asked for:", steps)
     test.tearDown()
 

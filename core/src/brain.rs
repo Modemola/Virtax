@@ -52,8 +52,6 @@ pub enum Action {
     TypeInCopy(CopyId, Vec<u8>),
     /// Throw the copy away.
     Discard(CopyId, Why),
-    /// The copy has done its command: use the time until Enter to make what comes after it fast.
-    Warm(CopyId),
     /// Freeze the original and compare it with the copy's baseline.
     Hold(CopyId),
     /// Let the original go on.
@@ -401,7 +399,6 @@ impl Brain {
                     }
                     if piece == Piece::Mark(Mark::End) && guess.ended.is_none() {
                         guess.ended = Some(self.now);
-                        self.do_.push(Action::Warm(id));
                     }
                     guess.pieces.push(piece);
                 }
