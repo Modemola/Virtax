@@ -26,7 +26,7 @@ print("migrated", db.execute("select count(vat) from orders").fetchone()[0], "or
 '''
 
 LOOP = ("python3 restore.py", "python3 migrate.py", "python3 report.py")
-THINK = 3  # seconds before each command
+THINK = float(os.environ.get("THINK", 3))  # seconds before each command
 REPORT = '''import sqlite3
 db = sqlite3.connect("shop.db")
 for _ in range(6): rows = db.execute("select substr(day, 1, 7) month, count(*), sum(vat) from orders group by month order by month").fetchall()
