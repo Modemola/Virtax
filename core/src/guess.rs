@@ -49,7 +49,10 @@ mod tests {
     #[test]
     fn the_latest_follower_is_guessed() {
         assert_eq!(after(&["edit", "test", "edit"]).as_deref(), Some("test"));
-        assert_eq!(after(&["edit", "test", "edit", "build", "edit"]).as_deref(), Some("build"));
+        assert_eq!(
+            after(&["edit", "test", "edit", "build", "edit"]).as_deref(),
+            Some("build")
+        );
         assert_eq!(after(&["test", "test"]).as_deref(), Some("test"));
     }
 

@@ -18,7 +18,9 @@ pub struct Process {
 const KERNEL_THREAD: u64 = 0x0020_0000;
 
 pub fn all() -> BTreeMap<i32, Process> {
-    let Ok(entries) = fs::read_dir("/proc") else { return BTreeMap::new() };
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return BTreeMap::new();
+    };
     entries
         .flatten()
         .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
@@ -91,7 +93,10 @@ pub fn freeze(first: Option<i32>) -> Frozen {
     }
     // The signal is sent; wait until each has really stopped.
     for _ in 0..200 {
-        if done.iter().all(|pid| one(*pid).is_none_or(|it| matches!(it.state, 'T' | 't' | 'Z' | 'X' | 'D'))) {
+        if done
+            .iter()
+            .all(|pid| one(*pid).is_none_or(|it| matches!(it.state, 'T' | 't' | 'Z' | 'X' | 'D')))
+        {
             break;
         }
         std::thread::sleep(std::time::Duration::from_micros(200));

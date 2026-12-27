@@ -259,17 +259,32 @@ class Test(unittest.TestCase):
         t.run("arm"); t.run("build"); time.sleep(2)
         used = []
         for number in range(2, 16):
-            switches, began = t.count("switch"), time.monotonic()
             t.run("arm")
-            enter = began + 1.9 + (number - 2) * 0.02
+            # The line is written 2 s from here, or some milliseconds less.
+            switches, enter = t.count("switch"), time.monotonic() + 1.8 + (number - 2) * 0.035
             while time.monotonic() < enter:
                 t.read(enter - time.monotonic())
             t.type("build\r"); t.until(f"built {number}"); t.until("133;B;"); t.until("\x07")
             used.append(t.count("switch") - switches)
             time.sleep(0.5)
-        print("\nused, as Enter comes 20 ms later each time:", used)
+        print("\ncopy used, with Enter from 200 ms before the write to 255 ms after it:", used)
         self.assertEqual(t.say('"$(wc -l < ticks) $(sort -u built | wc -l) $(wc -l < built)" $n'), "15 15 15 15")
-        self.assertTrue(0 < sum(used) < len(used), "Enter was never close to the write")
+        self.assertEqual((used[:3], used[-5:]), ([1] * 3, [0] * 5), "used before the write, and never after it")
+
+    def test_9_how_fast_a_machine_is_after_a_switch(self):
+        """Not a promise, a measure: the same work before a switch, right after it, and again."""
+        self.terminal = t = Terminal(self.machine, self.state)
+        t.until("133;B;1\x07", 30)
+        t.run("cd /root; work() { python3 -c 'x = [str(i) for i in range(3000000)]; open(\"big\", \"w\").write(\"\".join(x))'; }")
+        t.run("build() { sleep 0.5; echo built; }")
+        def work():
+            began = time.monotonic(); t.type("work\r"); t.until("133;C;"); t.until("133;B;"); t.until("\x07")
+            return time.monotonic() - began
+        before = [work() for _ in range(3)]
+        t.run("echo edit"); t.run("build"); t.run("echo edit"); t.ran_ahead(1.5); t.run("build")
+        self.assertEqual(t.count("switch"), 1, t.events())
+        after = [work() for _ in range(4)]
+        print("\nthe same work before a switch:", *(f"{w:.2f}" for w in before), " after it:", *(f"{w:.2f}" for w in after))
 
 
 if __name__ == "__main__":

@@ -13,8 +13,8 @@ RESTORE = '''import random, sqlite3
 db = sqlite3.connect("shop.db"); random.seed(1)
 db.execute("drop table if exists orders"); db.execute("create table orders (id integer primary key, cents int, day text)")
 db.executemany("insert into orders (cents, day) values (?, ?)",
-               ((random.randrange(100, 90000), f"2026-{random.randrange(1, 13):02}-{random.randrange(1, 29):02}") for _ in range(300_000)))
-db.commit(); print("shop.db restored: 300000 orders")
+               ((random.randrange(100, 90000), f"2026-{random.randrange(1, 13):02}-{random.randrange(1, 29):02}") for _ in range(1_000_000)))
+db.commit(); print("shop.db restored: 1000000 orders")
 '''
 MIGRATE = '''import sqlite3
 db = sqlite3.connect("shop.db"); vat = lambda cents, day: round(cents * (0.075 if day >= "2026-02" else 0.05))

@@ -40,7 +40,12 @@ impl Files {
         }
         // SAFETY: a new descriptor that nothing else owns.
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-        let mut files = Self { fd, root, names: HashMap::new(), blind: None };
+        let mut files = Self {
+            fd,
+            root,
+            names: HashMap::new(),
+            blind: None,
+        };
         files.watch_under(files.root.clone());
         Ok(files)
     }
@@ -56,7 +61,9 @@ impl Files {
                 continue;
             }
             // Watched first and listed second: what appears in between is seen by one of the two.
-            let Ok(entries) = fs::read_dir(&directory) else { continue };
+            let Ok(entries) = fs::read_dir(&directory) else {
+                continue;
+            };
             for entry in entries.flatten() {
                 let skipped = directory == self.root && NOT.iter().any(|not| entry.file_name() == *not);
                 if !skipped && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -67,7 +74,9 @@ impl Files {
     }
 
     fn watch(&mut self, directory: &Path) -> bool {
-        let Ok(name) = CString::new(directory.as_os_str().as_bytes()) else { return false };
+        let Ok(name) = CString::new(directory.as_os_str().as_bytes()) else {
+            return false;
+        };
         // SAFETY: a valid descriptor and a string that ends in a zero.
         let watch = unsafe { libc::inotify_add_watch(self.fd(), name.as_ptr(), EVENTS) };
         if watch < 0 {
@@ -102,7 +111,9 @@ impl Files {
                     first.get_or_insert_with(|| "too many files changed to follow".to_owned());
                     continue;
                 }
-                let Some(directory) = self.names.get(&watch) else { continue };
+                let Some(directory) = self.names.get(&watch) else {
+                    continue;
+                };
                 let path = directory.join(std::ffi::OsStr::from_bytes(name));
                 if mask & libc::IN_IGNORED != 0 {
                     self.names.remove(&watch);

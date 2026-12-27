@@ -26,11 +26,18 @@ pub struct Options {
 
 fn options() -> Result<Options, String> {
     let mut machine = None;
-    let mut agent = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("already-agent");
+    let mut agent = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("already-agent");
     let mut log = None;
     let mut words = std::env::args().skip(1);
     while let Some(word) = words.next() {
-        let mut value = || words.next().map(PathBuf::from).ok_or_else(|| format!("{word} needs a path"));
+        let mut value = || {
+            words
+                .next()
+                .map(PathBuf::from)
+                .ok_or_else(|| format!("{word} needs a path"))
+        };
         match word.as_str() {
             "--agent" => agent = value()?,
             "--log" => log = Some(value()?),
@@ -38,7 +45,11 @@ fn options() -> Result<Options, String> {
             _ => machine = Some(word),
         }
     }
-    Ok(Options { machine: machine.ok_or(USAGE)?, agent, log })
+    Ok(Options {
+        machine: machine.ok_or(USAGE)?,
+        agent,
+        log,
+    })
 }
 
 #[tokio::main]

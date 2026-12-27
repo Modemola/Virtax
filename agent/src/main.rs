@@ -40,8 +40,16 @@ fn main() -> io::Result<()> {
     say("ready");
     loop {
         let mut wait = [
-            libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 },
-            libc::pollfd { fd: watch.files_fd(), events: if said { 0 } else { libc::POLLIN }, revents: 0 },
+            libc::pollfd {
+                fd: 0,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: watch.files_fd(),
+                events: if said { 0 } else { libc::POLLIN },
+                revents: 0,
+            },
         ];
         // SAFETY: two valid entries for the length given.
         let ready = unsafe { libc::poll(wait.as_mut_ptr(), 2, LOOK_EVERY.as_millis() as i32) };

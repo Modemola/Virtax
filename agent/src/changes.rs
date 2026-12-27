@@ -103,7 +103,9 @@ impl Watch {
         if id != self.id || id.is_empty() {
             return Some("no such baseline".to_owned());
         }
-        Network::now().spoke_since(&self.network, 1..2).then(|| "something was sent".to_owned())
+        Network::now()
+            .spoke_since(&self.network, 1..2)
+            .then(|| "something was sent".to_owned())
     }
 }
 
@@ -133,13 +135,31 @@ impl Network {
         // Everything over IPv4; TCP, which both share; and over IPv6 all but neighbour and router messages.
         let four = fs::read_to_string("/proc/net/snmp").unwrap_or_default();
         let six = fs::read_to_string("/proc/net/snmp6").unwrap_or_default();
-        let of = |names: &[&str]| -> u64 { names.iter().map(|name| in_pairs(&four, name) + in_lines(&six, name)).sum() };
+        let of = |names: &[&str]| -> u64 {
+            names
+                .iter()
+                .map(|name| in_pairs(&four, name) + in_lines(&six, name))
+                .sum()
+        };
         Self {
             devices,
             said: [
-                of(&["Ip:InReceives", "Tcp:InSegs", "Udp6InDatagrams", "Udp6NoPorts", "Icmp6InEchos", "Icmp6InEchoReplies"]),
-                of(&["Ip:OutRequests", "Tcp:OutSegs", "Tcp:RetransSegs", "Udp6OutDatagrams", "Icmp6OutEchos",
-                    "Icmp6OutEchoReplies"]),
+                of(&[
+                    "Ip:InReceives",
+                    "Tcp:InSegs",
+                    "Udp6InDatagrams",
+                    "Udp6NoPorts",
+                    "Icmp6InEchos",
+                    "Icmp6InEchoReplies",
+                ]),
+                of(&[
+                    "Ip:OutRequests",
+                    "Tcp:OutSegs",
+                    "Tcp:RetransSegs",
+                    "Udp6OutDatagrams",
+                    "Icmp6OutEchos",
+                    "Icmp6OutEchoReplies",
+                ]),
             ],
         }
     }
@@ -155,11 +175,16 @@ impl Network {
 
 /// A counter of `/proc/net/snmp`, where a line of names comes before a line of numbers.
 fn in_pairs(text: &str, name: &str) -> u64 {
-    let Some((group, name)) = name.split_once(':') else { return 0 };
+    let Some((group, name)) = name.split_once(':') else {
+        return 0;
+    };
     let mut lines = text.lines().filter(|line| line.split(':').next() == Some(group));
-    let (Some(names), Some(numbers)) = (lines.next(), lines.next()) else { return 0 };
+    let (Some(names), Some(numbers)) = (lines.next(), lines.next()) else {
+        return 0;
+    };
     let at = names.split_whitespace().position(|it| it == name);
-    at.and_then(|at| numbers.split_whitespace().nth(at)?.parse().ok()).unwrap_or(0)
+    at.and_then(|at| numbers.split_whitespace().nth(at)?.parse().ok())
+        .unwrap_or(0)
 }
 
 fn in_lines(text: &str, name: &str) -> u64 {

@@ -17,9 +17,9 @@ use crate::{Options, terminal};
 
 /// Which machine a session is in by now, by the machine it began in.
 fn place(began: &str) -> PathBuf {
-    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state")
-    });
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state"));
     state.join("already").join(began)
 }
 
@@ -185,7 +185,11 @@ impl Session {
 
     async fn agent_said(&mut self, from: u64, line: &str) -> Option<Event> {
         let mut words = line.splitn(3, ' ');
-        let (what, id, why) = (words.next()?, words.next()?.parse().ok()?, words.next().unwrap_or_default());
+        let (what, id, why) = (
+            words.next()?,
+            words.next()?.parse().ok()?,
+            words.next().unwrap_or_default(),
+        );
         if from == self.now.id {
             return match what {
                 "marked" if self.making == Some(id) => {
@@ -235,7 +239,10 @@ impl Session {
                 None
             }
             Err(error) => {
-                self.note("copy failed", &format!(",\"copy\":{id},\"why\":{:?}", error.to_string()));
+                self.note(
+                    "copy failed",
+                    &format!(",\"copy\":{id},\"why\":{:?}", error.to_string()),
+                );
                 wanted.then_some(Event::CopyFailed(id))
             }
         }
@@ -243,7 +250,8 @@ impl Session {
 
     fn clear(&mut self, copy: World) {
         let client = self.client.clone();
-        self.clearing.spawn(async move { remove(&client, &copy.machine.id, copy.point.as_ref()).await });
+        self.clearing
+            .spawn(async move { remove(&client, &copy.machine.id, copy.point.as_ref()).await });
     }
 
     async fn act(&mut self, action: Action) -> Result<(), Failed> {
@@ -263,7 +271,13 @@ impl Session {
             }
             Action::TypeInCopy(id, bytes) => {
                 if bytes == b"\r" {
-                    self.runs.insert(id, Run { began: Instant::now(), ended: None });
+                    self.runs.insert(
+                        id,
+                        Run {
+                            began: Instant::now(),
+                            ended: None,
+                        },
+                    );
                     self.note("ahead", &format!(",\"copy\":{id}"));
                 }
                 if let Some(copy) = self.copies.get(&id) {
@@ -311,7 +325,13 @@ impl Session {
         self.switches += 1;
         self.saved += saved;
         let decided = self.entered.elapsed().as_millis();
-        self.note("switch", &format!(",\"copy\":{id},\"saved_ms\":{},\"decided_ms\":{decided}", saved.as_millis()));
+        self.note(
+            "switch",
+            &format!(
+                ",\"copy\":{id},\"saved_ms\":{},\"decided_ms\":{decided}",
+                saved.as_millis()
+            ),
+        );
         let open = self.now.open(&self.client, &old.machine);
         // What it is a copy of, as its nets are to be from now on.
         self.now.machine = client_machine(&self.now, &old);
