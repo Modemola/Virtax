@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use virtax::{Client, Typed};
 
-use crate::world::{Failed, Heard, World, remove};
+use crate::world::{Failed, Heard, World, WorldId, remove};
 use crate::{Options, terminal};
 
 /// Which machine a session is in by now, by the machine it began in.
@@ -38,6 +38,9 @@ fn settle(place: &PathBuf, machine: &str) -> std::io::Result<()> {
 /// How long what a session wrote before may still be arriving, once it is taken up again.
 const REPLAY: Duration = Duration::from_millis(300);
 
+/// How many commands ahead are run, unless ALREADY_STEPS says otherwise. Each has a machine of its own.
+const STEPS: usize = 3;
+
 struct Run {
     /// When its Enter was typed, and when its command ended.
     began: Instant,
@@ -50,8 +53,10 @@ struct Session {
     place: PathBuf,
     now: World,
     copies: HashMap<CopyId, World>,
-    /// The copy asked for last, while it is made.
-    making: Option<CopyId>,
+    /// Copies being made, and which machine each is of.
+    making: HashMap<CopyId, WorldId>,
+    /// How many are being made, those no longer wanted too.
+    made_yet: usize,
     runs: HashMap<CopyId, Run>,
     /// Without an agent nothing can be checked, so nothing is guessed.
     blind: bool,
@@ -82,7 +87,8 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
         place,
         now,
         copies: HashMap::new(),
-        making: None,
+        making: HashMap::new(),
+        made_yet: 0,
         runs: HashMap::new(),
         // For comparing: the same terminal, that never guesses.
         blind: std::env::var_os("ALREADY_NEVER").is_some(),
@@ -102,7 +108,8 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
     let mut resized = signal(SignalKind::window_change())?;
     let mut hung_up = signal(SignalKind::hangup())?;
     let mut ended = signal(SignalKind::terminate())?;
-    let mut brain = Brain::default();
+    let steps = std::env::var("ALREADY_STEPS").ok().and_then(|steps| steps.parse().ok());
+    let mut brain = Brain::guessing(steps.unwrap_or(STEPS));
     let why = loop {
         let event = tokio::select! {
             typed = keys.recv() => match typed {
@@ -193,49 +200,50 @@ impl Session {
             words.next()?.parse().ok()?,
             words.next().unwrap_or_default(),
         );
-        if from == self.now.id {
-            return match what {
-                "marked" if self.making == Some(id) => {
-                    let name = format!("{}-already-{id}", self.began);
-                    let copy = self.now.copy(&self.client, id, name, &self.heard);
-                    let made = self.made.clone();
-                    tokio::spawn(async move {
-                        let _ = made.send((id, copy.await)).await;
-                    });
-                    None
-                }
-                "changed" => {
-                    self.note("changed", &format!(",\"copy\":{id},\"why\":{why:?}"));
-                    Some(Event::Changed(id))
-                }
-                "held" => {
-                    if why != "same" {
-                        self.note("changed", &format!(",\"copy\":{id},\"why\":{why:?}"));
-                    }
-                    Some(Event::Held(id, why == "same"))
-                }
-                _ => None,
-            };
-        }
-        // A copy's agent, about its own baseline.
         match what {
-            "marked" if id == from => Some(Event::CopyReady(from)),
-            "outside" if id == from => Some(Event::CopyKept(from, why == "no")),
+            // The baseline is taken in the machine to be copied.
+            "marked" if self.making.get(&id) == Some(&from) => {
+                let name = format!("{}-already-{id}", self.began);
+                let copy = self.world(from)?.copy(&self.client, id, name, &self.heard);
+                let made = self.made.clone();
+                self.made_yet += 1;
+                tokio::spawn(async move {
+                    let _ = made.send((id, copy.await)).await;
+                });
+                None
+            }
+            // Said by the machine that was copied: the one the person is in, or a copy itself.
+            "changed" => {
+                self.note("changed", &format!(",\"copy\":{id},\"why\":{why:?}"));
+                Some(Event::Changed(id))
+            }
+            "held" if from == self.now.id => {
+                if why != "same" {
+                    self.note("changed", &format!(",\"copy\":{id},\"why\":{why:?}"));
+                }
+                Some(Event::Held(id, why == "same"))
+            }
+            "outside" if from == id => Some(Event::CopyKept(id, why == "no")),
             _ => None,
         }
     }
 
-    async fn made(&mut self, id: CopyId, made: Result<World, Failed>) -> Option<Event> {
-        let wanted = self.making == Some(id);
-        if wanted {
-            self.making = None;
+    fn world(&self, id: WorldId) -> Option<&World> {
+        if id == self.now.id {
+            Some(&self.now)
+        } else {
+            self.copies.get(&id)
         }
+    }
+
+    async fn made(&mut self, id: CopyId, made: Result<World, Failed>) -> Option<Event> {
+        self.made_yet -= 1;
+        let wanted = self.making.remove(&id).is_some();
         match made {
             Ok(copy) if wanted => {
                 self.note("copied", &format!(",\"copy\":{id}"));
-                copy.agent(format!("mark {id}")).await;
                 self.copies.insert(id, copy);
-                None
+                Some(Event::CopyReady(id))
             }
             Ok(copy) => {
                 self.clear(copy);
@@ -266,11 +274,13 @@ impl Session {
                 out.flush()?;
             }
             // Without an agent no baseline is taken, so no copy is ever made.
-            Action::Fork(_) if self.blind => {}
-            Action::Fork(id) => {
-                self.note("copy", &format!(",\"copy\":{id}"));
-                self.making = Some(id);
-                self.now.agent(format!("mark {id}")).await;
+            Action::Fork { .. } if self.blind => {}
+            Action::Fork { copy, of } => {
+                self.note("copy", &format!(",\"copy\":{copy},\"of\":{of}"));
+                self.making.insert(copy, of);
+                if let Some(world) = self.world(of) {
+                    world.agent(format!("mark {copy}")).await;
+                }
             }
             Action::TypeInCopy(id, bytes) => {
                 if bytes == b"\r" {
@@ -290,7 +300,7 @@ impl Session {
             Action::Discard(id, why) => {
                 self.refused += 1;
                 self.note("discard", &format!(",\"copy\":{id},\"why\":\"{why:?}\""));
-                self.making = self.making.filter(|making| *making != id);
+                self.making.remove(&id);
                 self.runs.remove(&id);
                 if let Some(copy) = self.copies.remove(&id) {
                     self.clear(copy);
@@ -357,10 +367,14 @@ impl Session {
         for (_, copy) in std::mem::take(&mut self.copies) {
             self.clear(copy);
         }
-        if self.making.take().is_some()
-            && let Ok(Some((_, Ok(copy)))) = tokio::time::timeout(Duration::from_secs(10), makes.recv()).await
+        let end = tokio::time::Instant::now() + Duration::from_secs(10);
+        while self.made_yet > 0
+            && let Ok(Some((_, made))) = tokio::time::timeout_at(end, makes.recv()).await
         {
-            self.clear(copy);
+            self.made_yet -= 1;
+            if let Ok(copy) = made {
+                self.clear(copy);
+            }
         }
         while self.clearing.join_next().await.is_some() {}
     }

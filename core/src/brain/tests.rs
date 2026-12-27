@@ -40,7 +40,7 @@ fn at_prompt() -> (Brain, Vec<Action>) {
 /// The same with the copy running `test`, which wrote "ok" and showed its next prompt.
 fn running() -> Brain {
     let (mut brain, last) = at_prompt();
-    assert!(last.contains(&Action::Fork(1)), "{last:?}");
+    assert!(last.contains(&Action::Fork { copy: 1, of: 0 }), "{last:?}");
     let ready = brain.on(Event::CopyReady(1));
     assert_eq!(ready, [Action::TypeInCopy(1, [CLEAR, b"test", ASK].concat())]);
     let said = brain.on(Event::CopyShown(1, format!("junk{}", says(4, "test")).into_bytes()));
@@ -82,7 +82,7 @@ fn the_time_a_copy_took_is_learned() {
     let _ = brain.on(typed("edit\r"));
     let _ = brain.on(shown(&says(5, "edit")));
     let next = brain.on(prompt(6));
-    assert!(!next.iter().any(|a| matches!(a, Action::Fork(_))), "{next:?}");
+    assert!(!next.iter().any(|a| matches!(a, Action::Fork { .. })), "{next:?}");
 }
 
 #[test]
@@ -139,7 +139,10 @@ fn a_change_before_enter_makes_a_new_copy_once_it_is_quiet() {
         changed,
         [Action::Discard(1, Why::Changed), Action::After(300, Timer::Quiet(4))]
     );
-    assert_eq!(brain.on(Event::Timer(Timer::Quiet(4))), [Action::Fork(2)]);
+    assert_eq!(
+        brain.on(Event::Timer(Timer::Quiet(4))),
+        [Action::Fork { copy: 2, of: 0 }]
+    );
     // A machine that never rests is copied less and less often.
     assert!(
         brain
@@ -198,9 +201,13 @@ fn no_order_of_events_breaks_the_promises() {
     for _ in 0..20_000 {
         let (mut brain, first) = at_prompt();
         let mut n = 4;
-        let mut guess = first
-            .iter()
-            .find_map(|a| if let Action::Fork(id) = a { Some(*id) } else { None });
+        let mut guess = first.iter().find_map(|a| {
+            if let Action::Fork { copy, .. } = a {
+                Some(*copy)
+            } else {
+                None
+            }
+        });
         let (mut asked, mut same, mut kept) = (false, None, None);
         let mut enters = (0, 0);
         for _ in 0..60 {
@@ -234,7 +241,7 @@ fn no_order_of_events_breaks_the_promises() {
             let actions = brain.on(event);
             for action in &actions {
                 match action {
-                    Action::Fork(id) => guess = Some(*id),
+                    Action::Fork { copy, .. } => guess = Some(*copy),
                     Action::Adopt(id) => {
                         adoptions += 1;
                         assert_eq!((same, kept), (Some((*id, true)), Some((*id, true))));
@@ -251,8 +258,8 @@ fn no_order_of_events_breaks_the_promises() {
             if !asked && !brain.fresh {
                 n += 1;
                 for action in brain.on(prompt(n)) {
-                    if let Action::Fork(id) = action {
-                        guess = Some(id);
+                    if let Action::Fork { copy, .. } = action {
+                        guess = Some(copy);
                     }
                 }
             }
@@ -260,4 +267,212 @@ fn no_order_of_events_breaks_the_promises() {
         assert_eq!(enters.0, enters.1 + u64::from(asked));
     }
     assert!(adoptions > 500, "the test reaches the switch: {adoptions}");
+}
+
+/// A brain that guesses three ahead, at prompt 5, after `a`, `b`, `c`, `a`. The first answers are given too.
+fn three_ahead() -> (Brain, Vec<Action>) {
+    let mut brain = Brain::guessing(3);
+    let mut last = Vec::new();
+    for (n, line) in (1..).zip(["a", "b", "c", "a"]) {
+        let _ = brain.on(prompt(n));
+        let _ = brain.on(typed(&format!("{line}\r")));
+        let _ = brain.on(shown(&says(n, line)));
+        brain.at(n * 1000);
+        last = brain.on(prompt(n + 1));
+    }
+    (brain, last)
+}
+
+/// A copy at prompt `n` runs `line` from start to end and shows the next prompt.
+fn runs(brain: &mut Brain, copy: CopyId, n: u64, line: &str) -> Vec<Action> {
+    let typed = Action::TypeInCopy(copy, [CLEAR, line.as_bytes(), ASK].concat());
+    assert_eq!(brain.on(Event::CopyReady(copy)), [typed]);
+    let _ = brain.on(Event::CopyShown(copy, says(n, line).into()));
+    brain.at(brain.now + 1000);
+    let next = n + 1;
+    let out = format!("$ {line}\r\n\x1b]133;C;{n}\x07did {line}\r\n\x1b]133;D;0\x07$ \x1b]133;B;{next}\x07");
+    brain.on(Event::CopyShown(copy, out.into()))
+}
+
+fn enters(brain: &mut Brain, copy: CopyId, n: u64, line: &str) -> Vec<Action> {
+    let _ = brain.on(typed(&format!("{line}\r")));
+    assert_eq!(brain.on(shown(&says(n, line))), [Action::Hold(copy)]);
+    assert_eq!(brain.on(Event::Held(copy, true)), [Action::AskCopy(copy)]);
+    brain.on(Event::CopyKept(copy, true))
+}
+
+#[test]
+fn a_chain_is_walked_link_by_link() {
+    let (mut brain, last) = three_ahead();
+    assert!(last.contains(&Action::Fork { copy: 1, of: 0 }));
+    // Each link is a copy of the one before, once that has ended; and there are never more than three.
+    assert_eq!(runs(&mut brain, 1, 5, "b"), [Action::Fork { copy: 2, of: 1 }]);
+    assert_eq!(runs(&mut brain, 2, 6, "c"), [Action::Fork { copy: 3, of: 2 }]);
+    assert_eq!(runs(&mut brain, 3, 7, "a"), []);
+    let first = enters(&mut brain, 1, 5, "b");
+    assert_eq!(first[0], Action::Adopt(1));
+    assert!(screen(&first).contains("did b") && !screen(&first).contains("did c"));
+    // A link is gone, so there is room for another at the end.
+    assert!(first.contains(&Action::Fork { copy: 4, of: 3 }));
+    assert!(!first.iter().any(|a| matches!(a, Action::Discard(..))));
+    let second = enters(&mut brain, 2, 6, "c");
+    assert_eq!(second[0], Action::Adopt(2));
+    assert!(screen(&second).contains("did c"));
+}
+
+#[test]
+fn another_command_or_a_change_ends_the_chain_from_there_on() {
+    let ready = || {
+        let (mut brain, _) = three_ahead();
+        let _ = runs(&mut brain, 1, 5, "b");
+        let _ = runs(&mut brain, 2, 6, "c");
+        brain
+    };
+    let discarded = |actions: &[Action]| -> Vec<CopyId> {
+        let ids = actions.iter().filter_map(|a| {
+            if let Action::Discard(id, _) = a {
+                Some(*id)
+            } else {
+                None
+            }
+        });
+        ids.collect()
+    };
+    let mut brain = ready();
+    let _ = brain.on(typed("x\r"));
+    assert_eq!(discarded(&brain.on(shown(&says(5, "x")))), [3, 2, 1]);
+    // Something went on in the second copy after the third was made of it.
+    let mut brain = ready();
+    let changed = brain.on(Event::Changed(3));
+    assert_eq!(discarded(&changed), [3]);
+    assert_eq!(
+        brain.on(Event::Timer(Timer::Quiet(5))),
+        [Action::Fork { copy: 4, of: 2 }]
+    );
+    // Something went on in the original.
+    let mut brain = ready();
+    assert_eq!(discarded(&brain.on(Event::Changed(1))), [3, 2, 1]);
+    // The person is one step on when what they are in now changes.
+    let mut brain = ready();
+    let _ = enters(&mut brain, 1, 5, "b");
+    assert_eq!(discarded(&brain.on(Event::Changed(2))), [3, 2]);
+    let _ = brain.on(typed("c\r"));
+    assert!(entered(&brain.on(shown(&says(6, "c")))));
+}
+
+/// Random orders of events with a chain. Only the first link is adopted, only when it is a copy of the machine the
+/// person is in, and only after both checks said yes for it during that Enter; no copy outlives what it was made of; and
+/// a copy thrown away is never spoken to again.
+#[test]
+fn no_order_of_events_breaks_a_chain() {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut random = |below: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % below
+    };
+    let (mut adoptions, mut in_a_row) = (0, 0);
+    for _ in 0..10_000 {
+        let (mut brain, first) = three_ahead();
+        let commands = ["a", "b", "c"];
+        // Each living copy: what it was made of, its prompt, and whether its command has ended.
+        let mut living: Vec<(CopyId, CopyId, u64, bool)> = Vec::new();
+        let (mut original, mut n, mut row) = (0, 5, 0);
+        let (mut asked, mut same, mut kept) = (false, None, None);
+        let mut actions = first;
+        for _ in 0..250 {
+            for action in actions.drain(..) {
+                match action {
+                    Action::Fork { copy, of } => {
+                        let prompt = match living.last() {
+                            None => {
+                                assert_eq!(of, original);
+                                n
+                            }
+                            Some((last, _, prompt, ended)) => {
+                                assert!(of == *last && *ended);
+                                prompt + 1
+                            }
+                        };
+                        living.push((copy, of, prompt, false));
+                        assert!(living.len() <= 3);
+                    }
+                    Action::Discard(id, _) => {
+                        assert_eq!(living.pop().map(|it| it.0), Some(id), "the last made goes first");
+                        row = 0;
+                    }
+                    Action::Adopt(id) => {
+                        let (first, of, prompt, ended) = living.remove(0);
+                        assert_eq!((first, of, prompt), (id, original, n));
+                        assert_eq!((same, kept), (Some((id, true)), Some((id, true))));
+                        original = id;
+                        asked = false;
+                        adoptions += 1;
+                        row += 1;
+                        in_a_row = in_a_row.max(row);
+                        n += u64::from(ended);
+                    }
+                    Action::TypeInCopy(id, _) | Action::AskCopy(id) => {
+                        assert!(living.iter().any(|it| it.0 == id));
+                    }
+                    Action::Type(bytes) if bytes == b"\r" => asked = false,
+                    _ => {}
+                }
+            }
+            // Mostly the one that matters: the first while an Enter waits, else the last.
+            let which = match (random(3), asked) {
+                (0, _) => random(3) as usize,
+                (_, true) => 0,
+                (_, false) => living.len().saturating_sub(1),
+            };
+            let some = living.get(which).copied();
+            let right = commands[((n - 1) % 3) as usize];
+            let event = match (random(10), some) {
+                (0, _) if !asked && random(4) == 0 => {
+                    asked = true;
+                    (same, kept) = (None, None);
+                    typed("?\r")
+                }
+                (2, _) if asked => shown(&says(n, if random(20) == 0 { "x" } else { right })),
+                (3, _) if !asked && !brain.fresh => {
+                    n += 1;
+                    brain.at(brain.now + 1000);
+                    prompt(n)
+                }
+                (3, _) if asked && random(20) == 0 => Event::Timer(Timer::Enter(brain.enters)),
+                (4, Some((id, ..))) => Event::CopyReady(id),
+                (5 | 6, Some((id, _, at, _))) => {
+                    let _ = brain.on(Event::CopyReady(id));
+                    let said = brain.on(Event::CopyShown(id, says(at, commands[((at - 1) % 3) as usize]).into()));
+                    let last = living.last().is_some_and(|it| it.0 == id);
+                    if last && said.contains(&Action::TypeInCopy(id, b"\r".to_vec())) && random(6) > 0 {
+                        living.last_mut().unwrap().3 = true;
+                        brain.at(brain.now + 1000);
+                        Event::CopyShown(id, format!("\x1b]133;D;0\x07$ \x1b]133;B;{}\x07", at + 1).into())
+                    } else {
+                        actions = said;
+                        continue;
+                    }
+                }
+                (7, Some((id, ..))) if random(40) == 0 => Event::Changed(id),
+                (8, Some((id, ..))) if asked => {
+                    let yes = random(12) > 0;
+                    same = Some((id, yes));
+                    Event::Held(id, yes)
+                }
+                (9, Some((id, ..))) if asked => {
+                    let yes = random(12) > 0;
+                    kept = Some((id, yes));
+                    Event::CopyKept(id, yes)
+                }
+                _ => continue,
+            };
+            actions = brain.on(event);
+        }
+    }
+    assert!(
+        adoptions > 5000 && in_a_row >= 3,
+        "it reaches the switch: {adoptions}, {in_a_row}"
+    );
 }
