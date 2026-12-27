@@ -75,12 +75,12 @@ def main():
     tell("You: " + TASK)
     try:
         nudges, best = 0, lambda text: re.search(r"2026-\d\d", text)
-        for _ in range(20):
+        for _ in range(30):
             said = model(messages, tools); messages.append(said)
             if said.get("content", "").strip(): tell("\nAgent: " + said["content"].strip())
             if not said.get("tool_calls"):
                 # As any agent's program does when the model only says what it is about to do.
-                if nudges == 3 or best(said.get("content", "")): break
+                if nudges == 10 or best(said.get("content", "")): break
                 nudges += 1; messages.append({"role": "user", "content": "Go on, with the tool, until all three steps are done."}); continue
             for call in said["tool_calls"]:
                 wants = call["function"]["arguments"]
