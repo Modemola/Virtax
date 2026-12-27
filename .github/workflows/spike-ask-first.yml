@@ -1,0 +1,22 @@
+name: spike-ask-first
+on:
+  push:
+    paths: [spike/ask_first*.py, .github/workflows/spike-ask-first.yml]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      VIRTAX_VERSION: "0.1.22"
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          tests/cluster.sh > install.txt 2>&1 || { tail -40 install.txt; exit 1; }
+          export PATH="$HOME/.local/bin:$PATH"
+          VIRTAX_API_KEY=$(cat .virtax-state/api-key); echo "::add-mask::$VIRTAX_API_KEY"; export VIRTAX_API_KEY
+          export VIRTAX_API=$(cat .virtax-state/at)
+          DISK=$(vx disk from-image docker.io/library/python:3.12-slim --name python | grep -oE 'dsk_[0-9a-f]+' | head -1); export DISK
+          vx disk wait "$DISK"; echo READY
+          python3 spike/ask_first_record.py
