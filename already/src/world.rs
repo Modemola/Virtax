@@ -216,10 +216,15 @@ impl World {
             if source.shape.blocks().any(|block| !block.is_boot()) {
                 return Err("a machine with more than its boot disk cannot be copied yet".into());
             }
-            let point = client.machine(&source.id).capture().name(&name).await?.id;
+            let taken = client.machine(&source.id).capture().name(&name).await?;
+            let point = taken.id.clone();
             let made = async {
-                client.point(&point).ready().await?;
-                let disk = client.point(&point).boot_disk().await?;
+                // Not until the point is ready: that is once its memory is saved to the pool, for other workers, which
+                // takes seconds after much was written. On this worker a machine starts from it before that, and
+                // only the disk is waited for.
+                let boot = taken.disk("boot").ok_or("the point has no boot disk")?.clone();
+                client.disk(&boot).ready().await?;
+                let disk = client.disk(&boot).copy().wait().await?;
                 let mut create = client
                     .machines()
                     .create_from_point(&point, &disk.id)

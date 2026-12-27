@@ -45,7 +45,7 @@ jobs:
           case ${{ matrix.part }} in
           moment) python3 tests/e2e_test.py -k test_8; exit ;;
           slowdown) python3 tests/e2e_test.py -k test_9; exit ;;
-          demo) python3 demo/record.py || exit 1
+          demo) python3 demo/record.py plain already early || exit 1
             echo "RECORDING $(tar cz -C demo already.cast plain.cast | base64 -w0)"; exit ;;
           esac
           # The one that measures runs alone; the rest side by side.

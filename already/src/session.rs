@@ -60,6 +60,8 @@ struct Session {
     blind: bool,
     /// How much of a copy's free memory is touched ahead, in MiB.
     warm: u64,
+    /// The same while the guess still runs there.
+    early: u64,
     heard: mpsc::Sender<Heard>,
     made: mpsc::Sender<(CopyId, Result<World, Failed>)>,
     timers: mpsc::Sender<Timer>,
@@ -94,6 +96,10 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
             .ok()
             .and_then(|most| most.parse().ok())
             .unwrap_or(WARM),
+        early: std::env::var("ALREADY_EARLY")
+            .ok()
+            .and_then(|most| most.parse().ok())
+            .unwrap_or(0),
         blind: std::env::var_os("ALREADY_NEVER").is_some(),
         heard,
         made,
@@ -298,6 +304,9 @@ impl Session {
                     self.note("ahead", &format!(",\"copy\":{id}"));
                 }
                 if let Some(copy) = self.copies.get(&id) {
+                    if bytes == b"\r" && self.early > 0 {
+                        copy.agent(format!("warm {}", self.early)).await;
+                    }
                     copy.shell(Typed::Chunk(bytes)).await;
                 }
             }
