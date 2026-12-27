@@ -42,6 +42,8 @@ pub enum Timer {
     Enter(u64),
     /// The original may be quiet again at this prompt.
     Quiet(u64),
+    /// All that was written before the session was taken up again has been shown: see [`Brain::replay`].
+    Replayed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,6 +174,7 @@ pub struct Brain {
     /// The original was copied since its last command: it is slower for a while.
     slowed: bool,
     silent: bool,
+    replay: bool,
     learned: bool,
     /// What was typed at this prompt, and what the shell showed since it. While both are the same the cursor stands
     /// behind them, at the end of the line, and a guess can be shown there.
@@ -192,6 +195,12 @@ impl Brain {
             silent,
             ..Self::default()
         }
+    }
+
+    /// What the original writes until [`Timer::Replayed`] is a session's earlier screen, shown once more: nothing is
+    /// learned from it, and nothing guessed.
+    pub fn replay(&mut self) {
+        self.replay = true;
     }
 
     /// What is known of the commands given, if there is more of it than at the last call.
@@ -229,6 +238,11 @@ impl Brain {
                 if self.enter.as_ref().is_some_and(|enter| enter.number == number) {
                     self.pass(Why::NoAnswer);
                 }
+            }
+            Event::Timer(Timer::Replayed) => {
+                self.replay = false;
+                self.asked = self.now;
+                self.extend();
             }
             Event::Timer(Timer::Quiet(prompt)) => {
                 if prompt == self.prompt {
@@ -521,7 +535,7 @@ impl Brain {
     /// Makes the chain a link longer, if its end is at rest and what comes next is worth it.
     fn extend(&mut self) {
         let steps = self.steps.max(1);
-        if self.enter.is_some() || self.chain.len() >= steps {
+        if self.replay || self.enter.is_some() || self.chain.len() >= steps {
             return;
         }
         let (of, prompt) = match self.chain.back() {
