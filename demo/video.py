@@ -203,7 +203,7 @@ def changed(length=21):
             window(pen, (460, 660, 1460, 750)); pen.text((W / 2, 686), "from elsewhere: a big order comes in, for July", font=font("SemiBold", 32), fill=COLOUR["brown"], anchor="ma")
         caption(pen, said(t, (0, "What if something changes while you look?"), (order, "The guess is no longer true, so it is thrown away at once."),
                           (typed, "The command then runs as in any terminal, and the answer is right."),
-                          (typed + 7.5, "On every Enter, Already freezes the machine and checks once more.\nAn outdated result is never used.")), "Real run, real time.")
+                          (typed + 7.5, "Before it uses a copy, Already freezes the machine and checks\nonce more. An outdated result is never used.")), "Real run, real time.")
         return image
     return length, at
 
@@ -235,7 +235,7 @@ def figures(length=12):
             y = 270 + number * 125
             pen.text((260, y), what, font=font("Medium", 40), fill=WHITE); pen.text((1660, y - 4), less, font=font("Bold", 46), fill=colour, anchor="ra")
             pen.line((260, y + 82, 1660, y + 82), fill=EDGE, width=2)
-        caption(pen, said(t, (0, "And over a day's work? Where you repeat things, it saves\na fifth to a half of the waiting."), (7, "Where you don't, it stays out of the way.")), "Twelve runs on GitHub's test machines, against a plain terminal.")
+        caption(pen, said(t, (0, "And over a day's work? Where you repeat things, it saves\na fifth to a half of the waiting."), (7, "Where you don't, it stays out of the way.")), "Twelve runs of each on GitHub's test machines (looking around: four), against a plain terminal.")
         return image
     return length, at
 
