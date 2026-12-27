@@ -7,10 +7,8 @@ use std::path::PathBuf;
 
 use crate::files::Files;
 use crate::processes::{self, Frozen, Process};
-use crate::warm::Warmers;
 
 pub struct Watch {
-    pub warmers: Warmers,
     files: Files,
     shell_pid_file: PathBuf,
     id: String,
@@ -23,7 +21,6 @@ pub struct Watch {
 impl Watch {
     pub fn new(root: PathBuf, shell_pid_file: PathBuf) -> io::Result<Self> {
         Ok(Self {
-            warmers: Warmers::default(),
             files: Files::new(root)?,
             shell_pid_file,
             id: String::new(),
@@ -55,15 +52,14 @@ impl Watch {
     }
 
     pub fn freeze(&self) -> Frozen {
-        processes::freeze(self.shell(), self.warmers.pids())
+        processes::freeze(self.shell())
     }
 
-    /// The processes that count: not the kernel's, init, this one and its warmers, or the shell.
+    /// The processes that count: not the kernel's, init, this one, or the shell.
     fn look(&self) -> BTreeMap<i32, Process> {
         let own = std::process::id() as i32;
         let shell = self.shell();
         let mut all = processes::all();
-        all.retain(|pid, _| !self.warmers.pids().contains(pid));
         all.retain(|pid, it| !it.kernel && *pid != 1 && *pid != own && Some(*pid) != shell && it.state != 'Z');
         all
     }

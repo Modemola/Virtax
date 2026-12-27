@@ -70,11 +70,9 @@ fn a_right_guess_takes_over_where_the_original_stopped() {
 }
 
 #[test]
-fn a_copy_that_is_done_is_warmed_once_and_its_time_is_learned() {
+fn the_time_a_copy_took_is_learned() {
     let mut brain = running();
     brain.at(3100);
-    let done = brain.on(Event::CopyShown(1, "\x1b]133;D;0\x07".into()));
-    assert_eq!(done, [Action::Warm(1)]);
     assert!(brain.on(Event::CopyShown(1, "\x1b]133;D;0\x07".into())).is_empty());
     let _ = brain.on(typed("test\r"));
     let _ = brain.on(shown(&says(4, "test")));
