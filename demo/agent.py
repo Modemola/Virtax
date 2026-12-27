@@ -15,7 +15,7 @@ from e2e_test import vx
 text = open(f"{HERE}/record.py").read()
 RESTORE, MIGRATE, REPORT = (re.search(rf"^{name} = '''(.*?)'''", text, re.S | re.M)[1] for name in ("RESTORE", "MIGRATE", "REPORT"))
 
-TASK = """The shop is in /shop. Please do this, one step at a time:
+TASK = """The shop is in /shop, and its scripts are to be run from there. Please do this, one step at a time:
 1. Clean up the old build files with clean.sh.
 2. Migrate the database with migrate.py (Python).
 3. Run report.py and tell me the best month.
