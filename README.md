@@ -16,6 +16,37 @@ And it goes on from there: the copy is itself copied and the command after it ru
 
 ![The same work in a plain terminal and with Already](demo/already.gif)
 
+## For an AI agent: see what it did before you say yes
+
+An agent asks whether it may run a command, and you decide by reading it. This one, from a real model asked to "clean up the
+old build files", looks harmless:
+
+    ● Agent: Clean up old build files using clean.sh.
+      wants to run  /shop/clean.sh
+      ✗ it ran and failed in a copy, 0.9 s (your machine is as it was)
+      - removes 5138 files, 142.9 MB: /shop/shop.db, /usr/local/lib/libpython3.12.so.1.0, ...
+      keep it? [y/n]
+
+`already ask MACHINE` runs each command in a copy of the machine while you read, and shows what it did there: what it wrote, the
+files it made, changed and removed, the programs it ended or left running. **Yes** makes that copy the machine, some 10 to
+20 ms later. **No** leaves nothing of it, and tells the agent what its command would have done, and why you said no.
+
+    already ask shop                              # you, in a terminal
+    claude mcp add shop -- already mcp shop       # your agent: any that speaks MCP; this is Claude Code
+
+- The agent's side has no key to your cluster. All it can do is ask.
+- A yes is to what you saw. If the machine changed since, it is not used: the command is tried anew, and you are asked again.
+- A command that needs the network cannot be tried in a copy. You are told so, and yes runs it in the machine itself.
+- `--only-changes` asks only about commands that changed something in the copy, tried the network, or left a program running.
+  The agent then reads whatever it likes in the machine unasked.
+- What it finds is files and processes. What a program does only in its own memory, a database server for one, it does not show.
+
+`demo/agent.py` is that session: a small open model (Qwen3), free to choose its commands, in a shop whose `clean.sh` has a trap
+in it, made like [a real one](https://github.com/ValveSoftware/steam-for-linux/issues/3671). The person in it is scripted.
+
+We first tried to guess an agent's next command, as Already does a person's. On some 530 public sessions of coding agents that
+would have saved 0 to 3% of the waiting: they hardly ever give the same command twice (`docs/PLAN.md`).
+
 ## Try it
 
 You need a virtax cluster, `vx`, and Linux on x86-64. A spare host becomes a cluster of one with
@@ -104,8 +135,8 @@ shows them, with `-already-` in their names.
 
 ## Tests
 
-`cargo test -p already-core`, `tests/shell_test.py`, `tests/agent_test.py`, and on a real cluster `tests/e2e_test.py` and
-`tests/try_test.py`; [the workflow](.github/workflows/already.yml) runs all of them for every change.
+`cargo test -p already-core`, `tests/shell_test.py`, `tests/agent_test.py`, `tests/mcp_test.py` (with the official MCP client), and on
+a real cluster `tests/e2e_test.py`, `tests/ask_test.py` and `tests/try_test.py`; [the workflow](.github/workflows/already.yml) runs all of them for every change.
 
 ## What came before
 
