@@ -192,24 +192,18 @@ def twice(length=23):
     return length, at
 
 
-def changed(length=24):
+def changed(length=21):
     frames = load("changed.json"); marks = {text: t for t, what, text in frames if what == "m"}
-    news = [t for t, what, text in frames if what == "o" and t > marks["ordered"] and "best 2026-07" in text][0]
     term = Term(frames, 92, 10); term.guesses = True
-    order = 6.0  # when it comes in, in the film
-    # What lies between is as long as it was, save for the wait for the new guess, which is cut.
-    seen = order + 5.5
+    order, typed = 5.5, 5.5 + marks["typing"] - marks["order"]  # in the film, which goes in step with the recording
     def at(t):
-        second = marks["order"] - order + t
-        if t >= seen: second = max(second, news - 0.5 + t - seen)
-        else: second = min(second, news - 0.51)
-        term.to(second)
-        image, pen = canvas(); window(pen, (60, 130, 1860, 600), "you", BLUE); term.draw(pen, 92, 200, 31)
+        term.to(marks["order"] - order + t)
+        image, pen = canvas(); window(pen, (60, 130, 1860, 620), "you, typing in `already`", BLUE); term.draw(pen, 92, 200, 31)
         if t >= order:
-            window(pen, (460, 640, 1460, 730)); pen.text((W / 2, 666), "from elsewhere: a big order comes in, for July", font=font("SemiBold", 32), fill=COLOUR["brown"], anchor="ma")
+            window(pen, (460, 660, 1460, 750)); pen.text((W / 2, 686), "from elsewhere: a big order comes in, for July", font=font("SemiBold", 32), fill=COLOUR["brown"], anchor="ma")
         caption(pen, said(t, (0, "What if something changes while you look?"), (order, "The guess is no longer true, so it is thrown away at once."),
-                          (seen, "And worked out anew. On Enter, Already freezes the machine and\nchecks once more. An outdated result is never used."),
-                          (seen + 7, "Copies cannot reach the network, so nothing leaves the machine.")), "Real run. The wait for the new guess is shortened.")
+                          (typed, "The command then runs as in any terminal, and the answer is right."),
+                          (typed + 7.5, "On every Enter, Already freezes the machine and checks once more.\nAn outdated result is never used.")), "Real run, real time.")
         return image
     return length, at
 
