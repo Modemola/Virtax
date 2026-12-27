@@ -130,7 +130,12 @@ mod tests {
         let whole = joined(Marks::default().read(ALL));
         assert_eq!(
             whole.1,
-            [Mark::End, Mark::Prompt(4), Mark::Line(4, "ls ;x".into()), Mark::Start(4)]
+            [
+                Mark::End,
+                Mark::Prompt(4),
+                Mark::Line(4, "ls ;x".into()),
+                Mark::Start(4)
+            ]
         );
         for first in 0..ALL.len() {
             for second in first..ALL.len() {

@@ -13,7 +13,9 @@ fn says(n: u64, line: &str) -> String {
     format!("\x1b]7771;{n};{line}\x07")
 }
 fn screen(actions: &[Action]) -> String {
-    let bytes = actions.iter().filter_map(|a| if let Action::Show(b) = a { Some(b.clone()) } else { None });
+    let bytes = actions
+        .iter()
+        .filter_map(|a| if let Action::Show(b) = a { Some(b.clone()) } else { None });
     String::from_utf8(bytes.flatten().collect()).unwrap()
 }
 fn entered(actions: &[Action]) -> bool {
@@ -43,7 +45,10 @@ fn running() -> Brain {
     let said = brain.on(Event::CopyShown(1, format!("junk{}", says(4, "test")).into_bytes()));
     assert_eq!(said, [Action::TypeInCopy(1, b"\r".to_vec())]);
     let out = "$ test\r\n\x1b]133;C;4\x07ok\r\n$ \x1b]133;B;5\x07";
-    assert!(brain.on(Event::CopyShown(1, out.into())).is_empty(), "nothing of a copy is seen before Enter");
+    assert!(
+        brain.on(Event::CopyShown(1, out.into())).is_empty(),
+        "nothing of a copy is seen before Enter"
+    );
     brain
 }
 
@@ -72,7 +77,10 @@ fn keys_typed_while_it_decides_go_to_the_copy() {
     let _ = brain.on(Event::Held(1, true));
     let taken = brain.on(Event::CopyKept(1, true));
     let adopted = taken.iter().position(|a| *a == Action::Adopt(1)).unwrap();
-    let given = taken.iter().position(|a| *a == Action::Type(b"ls -l".to_vec())).unwrap();
+    let given = taken
+        .iter()
+        .position(|a| *a == Action::Type(b"ls -l".to_vec()))
+        .unwrap();
     assert!(adopted < given);
 }
 
@@ -110,10 +118,17 @@ fn a_changed_original_or_a_copy_that_reached_out_is_refused() {
 fn a_change_before_enter_makes_a_new_copy_once_it_is_quiet() {
     let mut brain = running();
     let changed = brain.on(Event::Changed(1));
-    assert_eq!(changed, [Action::Discard(1, Why::Changed), Action::After(300, Timer::Quiet(4))]);
+    assert_eq!(
+        changed,
+        [Action::Discard(1, Why::Changed), Action::After(300, Timer::Quiet(4))]
+    );
     assert_eq!(brain.on(Event::Timer(Timer::Quiet(4))), [Action::Fork(2)]);
     // A machine that never rests is copied less and less often.
-    assert!(brain.on(Event::Changed(2)).contains(&Action::After(600, Timer::Quiet(4))));
+    assert!(
+        brain
+            .on(Event::Changed(2))
+            .contains(&Action::After(600, Timer::Quiet(4)))
+    );
 }
 
 #[test]
@@ -126,7 +141,10 @@ fn silence_never_blocks_an_enter() {
     let _ = brain.on(shown(&says(4, "test")));
     let late = brain.on(Event::Timer(Timer::Enter(4)));
     assert!(late.contains(&Action::Release) && entered(&late));
-    assert!(brain.on(Event::Held(1, true)).is_empty(), "an answer too late does nothing");
+    assert!(
+        brain.on(Event::Held(1, true)).is_empty(),
+        "an answer too late does nothing"
+    );
 }
 
 #[test]
@@ -163,7 +181,9 @@ fn no_order_of_events_breaks_the_promises() {
     for _ in 0..20_000 {
         let (mut brain, first) = at_prompt();
         let mut n = 4;
-        let mut guess = first.iter().find_map(|a| if let Action::Fork(id) = a { Some(*id) } else { None });
+        let mut guess = first
+            .iter()
+            .find_map(|a| if let Action::Fork(id) = a { Some(*id) } else { None });
         let (mut asked, mut same, mut kept) = (false, None, None);
         let mut enters = (0, 0);
         for _ in 0..60 {

@@ -64,9 +64,10 @@ impl Held {
             Some(Err(error)) if gone(&error) => Ok(None),
             Some(Err(error)) => Err(error),
             None => Ok(None),
-            Some(Ok(first)) => {
-                Ok(Some(Self { typed, wrote: Box::pin(tokio_stream::iter([Ok(first)]).chain(wrote)) }))
-            }
+            Some(Ok(first)) => Ok(Some(Self {
+                typed,
+                wrote: Box::pin(tokio_stream::iter([Ok(first)]).chain(wrote)),
+            })),
         }
     }
 }
@@ -76,7 +77,9 @@ const NOW: u64 = u64::MAX;
 
 /// Whether a command of that name still runs. One that has ended is remembered for a while, and its end comes at once.
 async fn runs(client: &Client, machine: &MachineId, name: &str) -> Result<bool, virtax::Error> {
-    let Some(mut held) = Held::of(client, machine, name, NOW).await? else { return Ok(false) };
+    let Some(mut held) = Held::of(client, machine, name, NOW).await? else {
+        return Ok(false);
+    };
     let next = tokio::time::timeout(Duration::from_millis(200), held.wrote.next()).await;
     Ok(!matches!(next, Ok(Some(Ok(Written::Exited(_))) | None)))
 }
@@ -98,16 +101,28 @@ impl World {
             let program =
                 std::fs::read(agent).map_err(|e| format!("cannot read the agent {}: {e}", agent.display()))?;
             handle.fs().mkdir("/.already", Some(0o755)).await?;
-            for (path, bytes, mode) in
-                [("/.already/agent", program, 0o755), ("/.already/bash.sh", HOOKS.to_vec(), 0o644)]
-            {
-                handle.fs().write(path, tokio_stream::once(bytes), Some(mode), None).await?;
+            for (path, bytes, mode) in [
+                ("/.already/agent", program, 0o755),
+                ("/.already/bash.sh", HOOKS.to_vec(), 0o644),
+            ] {
+                handle
+                    .fs()
+                    .write(path, tokio_stream::once(bytes), Some(mode), None)
+                    .await?;
             }
         }
         // All it still has of what was written, from the beginning: that draws the screen again, and its marks say
         // whether the shell is at a prompt.
-        let held = if shell_runs { Held::of(client, &machine.id, SHELL, 0).await? } else { None };
-        let agent_held = if agent_runs { Held::of(client, &machine.id, AGENT, NOW).await? } else { None };
+        let held = if shell_runs {
+            Held::of(client, &machine.id, SHELL, 0).await?
+        } else {
+            None
+        };
+        let agent_held = if agent_runs {
+            Held::of(client, &machine.id, AGENT, NOW).await?
+        } else {
+            None
+        };
         let shell = match held {
             Some(held) => {
                 let _ = held.typed.send(Typed::Resize(size)).await;
@@ -134,11 +149,24 @@ impl World {
             None => {
                 let (agent, orders) = mpsc::channel(256);
                 let command = Exec::new(["/.already/agent"]).name(AGENT).keep();
-                listen_agent(0, handle.exec(command, ReceiverStream::new(orders)).await?, heard.clone());
+                listen_agent(
+                    0,
+                    handle.exec(command, ReceiverStream::new(orders)).await?,
+                    heard.clone(),
+                );
                 agent
             }
         };
-        Ok((Self { id: 0, machine, point: None, shell, agent }, shell_runs))
+        Ok((
+            Self {
+                id: 0,
+                machine,
+                point: None,
+                shell,
+                agent,
+            },
+            shell_runs,
+        ))
     }
 
     /// Takes up the terminal and the agent a machine holds, from what they write next.
@@ -150,11 +178,21 @@ impl World {
         heard: &mpsc::Sender<Heard>,
     ) -> Result<Self, virtax::Error> {
         let missing = |name: &str| virtax::Error::Missing(virtax::Missing::NoSuchExec { exec: name.to_owned() });
-        let shell = Held::of(client, &machine.id, SHELL, NOW).await?.ok_or_else(|| missing(SHELL))?;
-        let agent = Held::of(client, &machine.id, AGENT, NOW).await?.ok_or_else(|| missing(AGENT))?;
+        let shell = Held::of(client, &machine.id, SHELL, NOW)
+            .await?
+            .ok_or_else(|| missing(SHELL))?;
+        let agent = Held::of(client, &machine.id, AGENT, NOW)
+            .await?
+            .ok_or_else(|| missing(AGENT))?;
         listen_shell(id, shell.wrote, heard.clone());
         listen_agent(id, agent.wrote, heard.clone());
-        Ok(Self { id, machine, point, shell: shell.typed, agent: agent.typed })
+        Ok(Self {
+            id,
+            machine,
+            point,
+            shell: shell.typed,
+            agent: agent.typed,
+        })
     }
 
     pub async fn shell(&self, typed: Typed) {
@@ -182,7 +220,11 @@ impl World {
             let made = async {
                 client.point(&point).ready().await?;
                 let disk = client.point(&point).boot_disk().await?;
-                let mut create = client.machines().create_from_point(&point, &disk.id).name(&name).label("already", "copy");
+                let mut create = client
+                    .machines()
+                    .create_from_point(&point, &disk.id)
+                    .name(&name)
+                    .label("already", "copy");
                 for net in source.shape.nets() {
                     create = create.net(Net::new(net.name.clone(), net.network.clone()).egress(Egress::Nothing));
                 }
