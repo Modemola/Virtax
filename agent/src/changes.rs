@@ -70,7 +70,14 @@ impl Watch {
         let own = std::process::id() as i32;
         let shell = self.shell();
         let mut all = processes::all();
-        all.retain(|pid, it| !it.kernel && *pid != 1 && *pid != own && Some(*pid) != shell && it.state != 'Z');
+        all.retain(|pid, it| {
+            !it.kernel
+                && *pid != 1
+                && *pid != own
+                && !processes::is_guard(*pid)
+                && Some(*pid) != shell
+                && it.state != 'Z'
+        });
         all
     }
 

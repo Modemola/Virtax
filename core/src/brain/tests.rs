@@ -22,6 +22,12 @@ fn entered(actions: &[Action]) -> bool {
     actions.contains(&Action::Type(b"\r".to_vec()))
 }
 
+/// The copy kept to itself, and the original held still all the while.
+fn agreed(brain: &mut Brain, copy: CopyId) -> Vec<Action> {
+    assert_eq!(brain.on(Event::CopyKept(copy, true)), [Action::Condemn(copy)]);
+    brain.on(Event::Condemned(copy, true))
+}
+
 fn later(brain: &mut Brain, milliseconds: u64) {
     brain.at(brain.now + milliseconds);
 }
@@ -66,7 +72,7 @@ fn a_right_guess_takes_over_where_the_original_stopped() {
     let answer = brain.on(shown(&format!("\r\x1b[K{}original's redraw", says(4, "test"))));
     assert_eq!(answer, [Action::Show(b"\r\x1b[K".to_vec()), Action::Hold(1)]);
     assert_eq!(brain.on(Event::Held(1, true)), [Action::AskCopy(1)]);
-    let taken = brain.on(Event::CopyKept(1, true));
+    let taken = agreed(&mut brain, 1);
     assert_eq!(taken[0], Action::Adopt(1));
     assert!(screen(&taken).starts_with("$ test\r\n"));
     assert!(screen(&taken).contains("ok\r\n$ "));
@@ -86,7 +92,7 @@ fn the_time_a_copy_took_is_learned() {
     let _ = brain.on(typed("test\r"));
     let _ = brain.on(shown(&says(4, "test")));
     let _ = brain.on(Event::Held(1, true));
-    let _ = brain.on(Event::CopyKept(1, true));
+    let _ = agreed(&mut brain, 1);
     // `test` took 100 ms this time: after the next `edit` it is not worth a copy.
     let _ = brain.on(typed("edit\r"));
     let _ = brain.on(shown(&says(5, "edit")));
@@ -101,7 +107,7 @@ fn keys_typed_while_it_decides_go_to_the_copy() {
     let _ = brain.on(typed(" -l"));
     let _ = brain.on(shown(&says(4, "test")));
     let _ = brain.on(Event::Held(1, true));
-    let taken = brain.on(Event::CopyKept(1, true));
+    let taken = agreed(&mut brain, 1);
     let adopted = taken.iter().position(|a| *a == Action::Adopt(1)).unwrap();
     let given = taken
         .iter()
@@ -204,6 +210,28 @@ fn silence_never_blocks_an_enter() {
 }
 
 #[test]
+fn an_original_that_went_on_meanwhile_is_not_left() {
+    let mut brain = running();
+    let _ = brain.on(typed("test\r"));
+    let _ = brain.on(shown(&says(4, "test")));
+    let _ = brain.on(Event::Held(1, true));
+    assert!(brain.on(Event::Condemned(1, true)).is_empty(), "it was not asked yet");
+    assert_eq!(brain.on(Event::CopyKept(1, true)), [Action::Condemn(1)]);
+    let late = brain.on(Event::Condemned(1, false));
+    assert!(late.contains(&Action::Release) && entered(&late));
+    assert!(late.contains(&Action::Discard(1, Why::Changed)));
+    // Its answer comes after the Enter was given to the original: it is let go, and stays.
+    let mut brain = running();
+    let _ = brain.on(typed("test\r"));
+    let _ = brain.on(shown(&says(4, "test")));
+    let _ = brain.on(Event::Held(1, true));
+    let _ = brain.on(Event::CopyKept(1, true));
+    let given = brain.on(Event::Timer(Timer::Enter(4)));
+    assert!(given.contains(&Action::Release) && entered(&given));
+    assert!(brain.on(Event::Condemned(1, true)).is_empty());
+}
+
+#[test]
 fn an_unfinished_line_is_never_taken_for_the_guess() {
     let mut brain = running();
     let _ = brain.on(typed("cat <<E\r"));
@@ -244,17 +272,17 @@ fn no_order_of_events_breaks_the_promises() {
                 None
             }
         });
-        let (mut asked, mut same, mut kept) = (false, None, None);
+        let (mut asked, mut same, mut kept, mut still) = (false, None, None, None);
         let mut enters = (0, 0);
         for _ in 0..60 {
             let some = guess.unwrap_or(1);
             let line = if random(5) == 0 { "ls" } else { "test" };
-            let event = match random(12) {
+            let event = match random(13) {
                 6 if random(4) > 0 => continue,
                 0 | 1 if !asked => {
                     enters.0 += 1;
                     asked = true;
-                    (same, kept) = (None, None);
+                    (same, kept, still) = (None, None, None);
                     typed("x\r")
                 }
                 2 | 3 if asked => shown(&says(n, line)),
@@ -271,7 +299,12 @@ fn no_order_of_events_breaks_the_promises() {
                     kept = Some((some, yes));
                     Event::CopyKept(some, yes)
                 }
-                11 if asked => Event::Timer(Timer::Enter(brain.enters)),
+                11 if asked && random(4) == 0 => Event::Timer(Timer::Enter(brain.enters)),
+                12 if asked => {
+                    let yes = random(8) > 0;
+                    still = Some((some, yes));
+                    Event::Condemned(some, yes)
+                }
                 _ => continue,
             };
             let actions = brain.on(event);
@@ -280,7 +313,8 @@ fn no_order_of_events_breaks_the_promises() {
                     Action::Fork { copy, .. } => guess = Some(*copy),
                     Action::Adopt(id) => {
                         adoptions += 1;
-                        assert_eq!((same, kept), (Some((*id, true)), Some((*id, true))));
+                        let yes = Some((*id, true));
+                        assert_eq!((same, kept, still), (yes, yes, yes));
                         enters.1 += 1;
                         asked = false;
                     }
@@ -337,7 +371,7 @@ fn enters(brain: &mut Brain, copy: CopyId, n: u64, line: &str) -> Vec<Action> {
     let _ = brain.on(typed(&format!("{line}\r")));
     assert_eq!(brain.on(shown(&says(n, line))), [Action::Hold(copy)]);
     assert_eq!(brain.on(Event::Held(copy, true)), [Action::AskCopy(copy)]);
-    brain.on(Event::CopyKept(copy, true))
+    agreed(brain, copy)
 }
 
 #[test]
@@ -418,9 +452,10 @@ fn no_order_of_events_breaks_a_chain() {
         // Each living copy: what it was made of, its prompt, and whether its command has ended.
         let mut living: Vec<(CopyId, CopyId, u64, bool)> = Vec::new();
         let (mut original, mut n, mut row) = (0, 5, 0);
-        let (mut asked, mut same, mut kept) = (false, None, None);
+        let (mut asked, mut same, mut kept, mut still) = (false, None, None, None);
         // The questions a copy has not answered, and whether each came after the original was held still.
         let mut asks: VecDeque<(CopyId, bool)> = VecDeque::new();
+        let mut condemned = None;
         let mut actions = first;
         for _ in 0..250 {
             for action in actions.drain(..) {
@@ -446,7 +481,9 @@ fn no_order_of_events_breaks_a_chain() {
                     Action::Adopt(id) => {
                         let (first, of, prompt, ended) = living.remove(0);
                         assert_eq!((first, of, prompt), (id, original, n));
-                        assert_eq!((same, kept), (Some((id, true)), Some((id, true))));
+                        let yes = Some((id, true));
+                        assert_eq!((same, kept, still), (yes, yes, yes));
+                        condemned = None;
                         original = id;
                         asked = false;
                         adoptions += 1;
@@ -460,6 +497,10 @@ fn no_order_of_events_breaks_a_chain() {
                     }
                     Action::TypeInCopy(id, _) => {
                         assert!(living.iter().any(|it| it.0 == id));
+                    }
+                    Action::Condemn(id) => {
+                        assert_eq!((id, same, kept), (living[0].0, Some((id, true)), Some((id, true))));
+                        condemned = Some(id);
                     }
                     Action::Type(bytes) if bytes == b"\r" => asked = false,
                     _ => {}
@@ -477,7 +518,7 @@ fn no_order_of_events_breaks_a_chain() {
                 (0, _) if !asked && random(4) == 0 => {
                     asked = true;
                     later(&mut brain, 5000);
-                    (same, kept) = (None, None);
+                    (same, kept, still) = (None, None, None);
                     typed("?\r")
                 }
                 (2, _) if asked => shown(&says(n, if random(20) == 0 { "x" } else { right })),
@@ -506,6 +547,13 @@ fn no_order_of_events_breaks_a_chain() {
                     let yes = random(12) > 0;
                     same = Some((id, yes));
                     Event::Held(id, yes)
+                }
+                (1, _) if condemned.is_some() => {
+                    // Now and then the answer comes long after, for an Enter that is over.
+                    let id = condemned.take().unwrap();
+                    let yes = random(12) > 0;
+                    still = Some((id, yes));
+                    Event::Condemned(id, yes)
                 }
                 (9, _) if !asks.is_empty() => {
                     let (id, after) = asks.pop_front().unwrap();
@@ -626,7 +674,7 @@ fn only_the_answer_given_after_enter_counts() {
         brain.on(Event::CopyKept(1, true)).is_empty(),
         "that one was asked before"
     );
-    assert_eq!(brain.on(Event::CopyKept(1, true))[0], Action::Adopt(1));
+    assert_eq!(agreed(&mut brain, 1)[0], Action::Adopt(1));
 }
 
 #[test]

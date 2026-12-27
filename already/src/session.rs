@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use virtax::{Client, Typed};
 
-use crate::world::{Failed, Heard, World, WorldId, gone_on, left, remove};
+use crate::world::{Failed, Heard, World, WorldId, done, half_done, left, made_here, reach, remove, runs_again};
 use crate::{Options, terminal};
 
 /// Which machine a session is in by now, by the machine it began in.
@@ -69,6 +69,8 @@ struct Run {
 struct Session {
     client: Client,
     began: String,
+    /// What the names of all this program makes begin with.
+    ours: String,
     place: PathBuf,
     now: World,
     copies: HashMap<CopyId, World>,
@@ -91,17 +93,20 @@ struct Session {
     saved: Duration,
 }
 
-pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
+pub async fn run(client: &Client, mut options: Options) -> Result<String, Failed> {
+    // It may be given by its name; what is made for the session is named by its id.
+    match client.machines().get(options.machine.as_str()).await {
+        Ok(machine) => options.machine = machine.id.as_ref().to_owned(),
+        // It may be gone while the session goes on elsewhere.
+        Err(virtax::Error::Missing(_)) => {}
+        Err(error) => return Err(error.into()),
+    }
     let place = place(&options.machine);
-    let at = match fs::read_to_string(&place) {
-        Ok(at) => at,
-        Err(_) => gone_on(client, &options.machine)
-            .await?
-            .map_or_else(|| options.machine.clone(), |id| id.as_ref().to_owned()),
-    };
+    let noted = fs::read_to_string(&place).ok();
+    let machine = crate::world::place(client, &options.machine, noted.as_deref()).await?;
+    let machine = runs_again(client, machine).await?;
     let learned = place.with_file_name(format!("{}.history", options.machine));
     let history = History::read(&fs::read_to_string(&learned).unwrap_or_default());
-    let machine = client.machines().get(at.as_str()).await?;
     let mut size = terminal::size();
     let (heard, mut hears) = mpsc::channel(1024);
     let (made, mut makes) = mpsc::channel(16);
@@ -109,6 +114,7 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
     let (now, again) = World::enter(client, machine, size, &options.agent, &heard).await?;
     let mut session = Session {
         client: client.clone(),
+        ours: ours(&options.machine),
         began: options.machine,
         place,
         now,
@@ -129,31 +135,10 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
         refused: 0,
         saved: Duration::ZERO,
     };
-    // It is listed here, before a copy of our own is made, and removed in the background.
-    match left(client, &session.began).await {
-        Ok(left) => {
-            for (machine, point) in left {
-                // Killed between the switch and saying so: it is the one the session goes on in.
-                if machine == session.now.machine.id {
-                    // Its way out is still shut; the machine the session began in knows how it should be.
-                    let like = client.machines().get(session.began.as_str()).await;
-                    let like = like.unwrap_or_else(|_| session.now.machine.clone());
-                    let open = session.now.open(client, &like, &session.began);
-                    session.now.machine.shape.devices.clone_from(&like.shape.devices);
-                    session.clearing.spawn(async move {
-                        let _ = open.await;
-                    });
-                    continue;
-                }
-                session.note("cleared", &format!(",\"machine\":\"{machine}\""));
-                let client = client.clone();
-                session
-                    .clearing
-                    .spawn(async move { remove(&client, &machine, point.as_ref()).await });
-            }
-        }
-        Err(error) => eprintln!("already: cannot see what was left behind: {error}"),
+    if half_done(&session.now.machine) {
+        session.finish_switch().await?;
     }
+    session.clear_left().await;
     let raw = terminal::Raw::new()?;
     let mut keys = terminal::keys();
     let mut resized = signal(SignalKind::window_change())?;
@@ -223,7 +208,59 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
     ))
 }
 
+/// Told apart from what a program before this one made by when it started.
+fn ours(began: &str) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    format!("{began}-already-{}-", now.unwrap_or_default().as_millis())
+}
+
+/// Until what a killed program had asked for just before is there too.
+const STILL_MADE: Duration = Duration::from_secs(10);
+
 impl Session {
+    /// Does what a killed program had not done yet for its last switch.
+    async fn finish_switch(&mut self) -> Result<(), Failed> {
+        // Its way out may be shut still; the machine the session began in knows how it should be.
+        let like = self.client.machines().get(self.began.as_str()).await;
+        let like = like.unwrap_or_else(|_| self.now.machine.clone());
+        self.now.open(&self.client, &like, &self.began).await?;
+        self.now.machine.shape.devices.clone_from(&like.shape.devices);
+        self.now.machine.labels.clone_from(&like.labels);
+        self.note("switch finished", "");
+        let (client, now, began) = (self.client.clone(), self.now.machine.clone(), self.began.clone());
+        self.clearing.spawn(async move {
+            if like.id != now.id {
+                let _ = client.machine(&like.id).stop().force().wait().await;
+            }
+            let _ = done(&client, &now, &began).await;
+        });
+        Ok(())
+    }
+
+    /// Removes what a killed program left, in the background: what there is now, and once more later.
+    async fn clear_left(&mut self) {
+        match left(&self.client, &self.began, &self.now.machine, &self.ours).await {
+            Ok(mut found) => {
+                self.now.point = found.own.take();
+                for machine in &found.machines {
+                    self.note("cleared", &format!(",\"machine\":\"{machine}\""));
+                }
+                let client = self.client.clone();
+                self.clearing.spawn(async move { found.remove(&client).await });
+            }
+            Err(error) => eprintln!("already: cannot see what was left behind: {error}"),
+        }
+        let (client, began, ours) = (self.client.clone(), self.began.clone(), self.ours.clone());
+        let now = self.now.machine.clone();
+        // Not waited for when the person leaves: the next start clears it too.
+        tokio::spawn(async move {
+            tokio::time::sleep(STILL_MADE).await;
+            if let Ok(found) = left(&client, &began, &now, &ours).await {
+                found.remove(&client).await;
+            }
+        });
+    }
+
     fn note(&mut self, what: &str, fields: &str) {
         if let Some(log) = &mut self.log {
             let at = self.start.elapsed().as_millis();
@@ -268,7 +305,7 @@ impl Session {
         match what {
             // The baseline is taken in the machine to be copied.
             "marked" if self.of.get(&id) == Some(&from) => {
-                let name = format!("{}-already-{id}", self.began);
+                let name = format!("{}{id}", self.ours);
                 let copy = self
                     .world(from)?
                     .copy(&self.client, id, name, self.began.clone(), &self.heard);
@@ -299,6 +336,7 @@ impl Session {
                 self.note("page costs", &format!(",\"in\":{id},\"ns\":{why}"));
                 Some(Event::PageCosts(why.parse().ok()?))
             }
+            "condemned" if from == self.now.id => Some(Event::Condemned(id, why == "yes")),
             "outside" if from == id => Some(Event::CopyKept(id, why == "no")),
             _ => None,
         }
@@ -388,6 +426,10 @@ impl Session {
                 }
             }
             Action::Hold(id) => self.now.agent(format!("hold {id}")).await,
+            Action::Condemn(id) => {
+                reach("held");
+                self.now.agent(format!("condemn {id}")).await;
+            }
             Action::Count => self.now.agent(format!("pages {}", self.now.id)).await,
             Action::Release => self.now.agent("release".to_owned()).await,
             Action::AskCopy(id) => {
@@ -410,10 +452,14 @@ impl Session {
     async fn adopt(&mut self, id: CopyId) -> Result<(), Failed> {
         let copy = self.copies.remove(&id).ok_or("the copy is gone")?;
         self.of.remove(&id);
-        // From here on the session is there, whatever happens to this program.
-        settle(&self.place, copy.machine.id.as_ref())?;
+        reach("condemned");
+        // From here on the session is there, whatever happens to this program. Should it not be written, the cluster is
+        // told next, and that counts too.
+        if let Err(error) = settle(&self.place, copy.machine.id.as_ref()) {
+            self.note("place not written", &format!(",\"why\":{:?}", error.to_string()));
+        }
+        reach("settled");
         let old = std::mem::replace(&mut self.now, copy);
-        old.agent("condemn".to_owned()).await;
         let mut saved = Duration::ZERO;
         if let Some(run) = self.runs.remove(&id) {
             saved = run.ended.unwrap_or_else(Instant::now) - run.began;
@@ -431,17 +477,21 @@ impl Session {
         let open = self.now.open(&self.client, &old.machine, &self.began);
         // What it is a copy of, as its nets are to be from now on.
         self.now.machine = client_machine(&self.now, &old);
+        let (now, began) = (self.now.machine.clone(), self.began.clone());
         let client = self.client.clone();
         self.clearing.spawn(async move {
             if let Err(error) = open.await {
                 eprintln!("\r\nalready: the machine cannot reach the network yet: {error}\r");
             }
-            if old.id == 0 {
+            reach("named");
+            if made_here(&old.machine, &began) {
+                remove(&client, &old.machine.id, old.point.as_ref()).await;
+            } else {
                 // The person's own machine: it is stopped, and stays.
                 let _ = client.machine(&old.machine.id).stop().force().wait().await;
-            } else {
-                remove(&client, &old.machine.id, old.point.as_ref()).await;
             }
+            reach("stopped");
+            let _ = done(&client, &now, &began).await;
         });
         Ok(())
     }

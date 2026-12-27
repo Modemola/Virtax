@@ -7,13 +7,34 @@ use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
 use virtax::{
-    Arrival, Client, Egress, Exec, KeptInput, Machine, MachineId, Net, PointId, RemoveDisks, Terminal, Typed, Written,
+    Arrival, Client, DiskId, Egress, Exec, KeptInput, Machine, MachineId, Net, Phase, PointId, RemoveDisks, Terminal,
+    Typed, Written,
 };
+
+/// For the tests: ALREADY_STOP_AT names a step, and there this program is killed; or it is held still, for NAME:pause.
+pub fn reach(step: &str) {
+    let Ok(wanted) = std::env::var("ALREADY_STOP_AT") else {
+        return;
+    };
+    let signal = match wanted.strip_prefix(step) {
+        Some("") => libc::SIGKILL,
+        Some(":pause") => libc::SIGSTOP,
+        _ => return,
+    };
+    // SAFETY: a plain signal, to this program.
+    unsafe { libc::raise(signal) };
+}
 
 pub type Failed = Box<dyn Error + Send + Sync>;
 
-/// The label of every machine made here: `copy`, or `session` once a session went on in it.
+/// The label of every machine made here.
 const LABEL: &str = "already";
+/// A copy, not used yet, to be cleared away.
+const COPY: &str = "copy";
+/// The session went on in it. It has its way out; its names may be missing, and the machine before it may still run.
+const SWITCHED: &str = "switched";
+/// The session went on in it, and everything is done.
+const DONE: &str = "session";
 /// The label that says in which machine the session began.
 const SESSION: &str = "already-session";
 const SHELL: &str = "already-shell";
@@ -147,6 +168,8 @@ impl World {
         let agent = match agent_held {
             Some(held) => {
                 listen_agent(0, held.wrote, heard.clone());
+                // A program that was killed may have held it still for good, just before the session would have moved.
+                let _ = held.typed.send(Typed::Chunk(b"release\n".to_vec())).await;
                 held.typed
             }
             None => {
@@ -222,18 +245,20 @@ impl World {
             }
             let taken = client.machine(&source.id).capture().name(&name).await?;
             let point = taken.id.clone();
+            reach("point");
             let made = async {
                 // Not until the point is ready: that is once its memory is saved to the pool, for other workers, which
                 // takes seconds after much was written. On this worker a machine starts from it before that, and
                 // only the disk is waited for.
                 let boot = taken.disk("boot").ok_or("the point has no boot disk")?.clone();
                 client.disk(&boot).ready().await?;
-                let disk = client.disk(&boot).copy().wait().await?;
+                let disk = client.disk(&boot).copy().name(&name).wait().await?;
+                reach("disk");
                 let mut create = client
                     .machines()
                     .create_from_point(&point, &disk.id)
                     .name(&name)
-                    .label(LABEL, "copy")
+                    .label(LABEL, COPY)
                     .label(SESSION, &began);
                 for net in source.shape.nets() {
                     create = create.net(Net::new(net.name.clone(), net.network.clone()).egress(Egress::Nothing));
@@ -257,6 +282,7 @@ impl World {
                     return Err(error);
                 }
             };
+            reach("made");
             let mut tries = 0;
             loop {
                 match Self::join(&client, id, machine.clone(), Some(point.clone()), &heard).await {
@@ -283,14 +309,16 @@ impl World {
         let handle = client.machine(&self.machine.id);
         let nets: Vec<Net> = like.shape.nets().cloned().collect();
         let mut labels = like.labels.clone();
-        labels.insert(LABEL.to_owned(), "session".to_owned());
+        labels.insert(LABEL.to_owned(), SWITCHED.to_owned());
         labels.insert(SESSION.to_owned(), began.to_owned());
         async move {
             // What the person waits for goes first.
             for net in &nets {
                 handle.egress(&net.name, net.egress.clone()).await?;
             }
+            reach("open");
             handle.update().labels(labels).await?;
+            reach("labelled");
             for net in nets.into_iter().filter(|net| !net.names.is_empty()) {
                 handle.names(&net.name, net.names).await?;
             }
@@ -299,32 +327,117 @@ impl World {
     }
 }
 
-/// Copies, with their points, that a program which was killed left behind in this session. To be asked for once the session is
-/// taken up, when no other program works in it, and before any copy is made.
-pub async fn left(client: &Client, began: &str) -> Result<Vec<(MachineId, Option<PointId>)>, virtax::Error> {
-    let machines = client
-        .machines()
-        .list()
-        .label(LABEL, "copy")
-        .label(SESSION, began)
-        .await?;
-    let points = client.points().list().await?;
-    let point = |name: &str| {
-        points
-            .iter()
-            .find(|point| point.name == name)
-            .map(|point| point.id.clone())
-    };
-    Ok(machines
-        .into_iter()
-        .map(|machine| (machine.id, point(&machine.name)))
-        .collect())
+/// Says that all of a switch is done: see [`SWITCHED`].
+pub async fn done(client: &Client, session: &Machine, began: &str) -> Result<(), virtax::Error> {
+    let mut labels = session.labels.clone();
+    labels.insert(LABEL.to_owned(), DONE.to_owned());
+    labels.insert(SESSION.to_owned(), began.to_owned());
+    client.machine(&session.id).update().labels(labels).await.map(|_| ())
 }
 
-/// Where the session that began in this machine goes on, by the cluster's word: for one taken up from another computer.
-pub async fn gone_on(client: &Client, began: &str) -> Result<Option<MachineId>, virtax::Error> {
-    let list = client.machines().list().label(LABEL, "session").label(SESSION, began);
-    Ok(list.await?.into_iter().max_by_key(|it| it.made).map(|it| it.id))
+/// Whether a program was ended between a switch into this machine and the last thing to be done for it.
+pub fn half_done(machine: &Machine) -> bool {
+    machine.labels.get(LABEL).is_some_and(|label| label != DONE)
+}
+
+/// Whether a machine is a copy made for the session that began in this one. No other is ever removed.
+pub fn made_here(machine: &Machine, began: &str) -> bool {
+    machine.name.starts_with(&format!("{began}-already-"))
+}
+
+/// What a program that was killed left behind in this session.
+#[derive(Default)]
+pub struct Left {
+    pub machines: Vec<MachineId>,
+    pub points: Vec<PointId>,
+    pub disks: Vec<DiskId>,
+    /// The point of the machine the session is in.
+    pub own: Option<PointId>,
+}
+
+/// All that was made for this session but the machine it is in, and what this program makes, whose names begin with
+/// `ours`. To be asked for once the session is taken up, when no other program works in it.
+pub async fn left(client: &Client, began: &str, now: &Machine, ours: &str) -> Result<Left, virtax::Error> {
+    let made = format!("{began}-already-");
+    let theirs = |name: &str| name.starts_with(&made) && !name.starts_with(ours);
+    // A disk in use goes with its machine.
+    let (machines, points, disks) = tokio::try_join!(
+        client.machines().list().label(SESSION, began).into_future(),
+        client.points().list().into_future(),
+        client.disks().list().unused().into_future(),
+    )?;
+    let mut left = Left::default();
+    for machine in machines {
+        if machine.id != now.id && made_here(&machine, began) && !machine.name.starts_with(ours) {
+            left.machines.push(machine.id);
+        }
+    }
+    for point in points.into_iter().filter(|it| theirs(&it.name)) {
+        if point.name == now.name {
+            left.own = Some(point.id);
+        } else {
+            left.points.push(point.id);
+        }
+    }
+    left.disks = disks
+        .into_iter()
+        .filter(|it| theirs(&it.name))
+        .map(|it| it.id)
+        .collect();
+    Ok(left)
+}
+
+impl Left {
+    pub async fn remove(self, client: &Client) {
+        for machine in &self.machines {
+            remove(client, machine, None).await;
+        }
+        for point in &self.points {
+            let _ = client.point(point).remove().await;
+        }
+        for disk in &self.disks {
+            let _ = client.disk(disk).remove().await;
+        }
+    }
+}
+
+/// The machine a session is in: where it was put down here, or by the cluster's word where it went on, for one that was
+/// taken up from another computer; whichever was made last. Else the one it began in.
+pub async fn place(client: &Client, began: &str, noted: Option<&str>) -> Result<Machine, virtax::Error> {
+    let machines = client.machines();
+    let mut all = machines.list().label(SESSION, began).await?;
+    all.retain(|it| it.labels.get(LABEL).is_some_and(|label| label != COPY));
+    if let Some(noted) = noted {
+        match machines.get(noted).await {
+            Ok(machine) => all.push(machine),
+            Err(virtax::Error::Missing(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    match all.into_iter().max_by_key(|it| it.made) {
+        Some(machine) => Ok(machine),
+        None => machines.get(began).await,
+    }
+}
+
+/// Waits for a machine that was held still while it was copied.
+pub async fn runs_again(client: &Client, machine: Machine) -> Result<Machine, Failed> {
+    let mut machine = machine;
+    for _ in 0..50 {
+        if machine.phase == Phase::Running {
+            return Ok(machine);
+        }
+        if machine.wanted != Phase::Running && machine.phase == machine.wanted {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        machine = client.machines().get(machine.id.as_ref()).await?;
+    }
+    Err(format!(
+        "the session is in {}, which does not run: it is {:?}",
+        machine.id, machine.phase
+    )
+    .into())
 }
 
 /// Ends a machine and removes it with its boot disk, and the point it came from.
