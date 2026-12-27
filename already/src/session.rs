@@ -155,7 +155,9 @@ impl Session {
     fn note(&mut self, what: &str, fields: &str) {
         if let Some(log) = &mut self.log {
             let at = self.start.elapsed().as_millis();
-            let _ = writeln!(log, "{{\"at_ms\":{at},\"what\":\"{what}\"{fields}}}");
+            // In one write: whoever reads along never finds half a line.
+            let line = format!("{{\"at_ms\":{at},\"what\":\"{what}\"{fields}}}\n");
+            let _ = log.write_all(line.as_bytes());
         }
     }
 
