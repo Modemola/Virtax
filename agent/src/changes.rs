@@ -13,7 +13,7 @@ pub struct Watch {
     shell_pid_file: PathBuf,
     id: String,
     processes: BTreeMap<i32, Process>,
-    network: BTreeMap<String, [u64; 2]>,
+    network: Network,
     /// The first change seen. It stays: a change does not go away.
     change: Option<String>,
 }
@@ -25,7 +25,7 @@ impl Watch {
             shell_pid_file,
             id: String::new(),
             processes: BTreeMap::new(),
-            network: BTreeMap::new(),
+            network: Network::default(),
             change: None,
         })
     }
@@ -47,7 +47,7 @@ impl Watch {
         self.id = id.to_owned();
         self.change = None;
         self.processes = self.look();
-        self.network = network();
+        self.network = Network::now();
         Ok(())
     }
 
@@ -75,7 +75,7 @@ impl Watch {
         if self.change.is_none() {
             self.change = self.by_processes(sure);
         }
-        if self.change.is_none() && network() != self.network {
+        if self.change.is_none() && Network::now().spoke_since(&self.network, 0..2) {
             self.change = Some("network traffic".to_owned());
         }
         self.change.clone()
@@ -103,21 +103,67 @@ impl Watch {
         if id != self.id || id.is_empty() {
             return Some("no such baseline".to_owned());
         }
-        let now = network();
-        let sent = |of: &BTreeMap<String, [u64; 2]>| of.values().map(|[_, sent]| *sent).sum::<u64>();
-        (now.keys().ne(self.network.keys()) || sent(&now) != sent(&self.network)).then(|| "something was sent".to_owned())
+        Network::now().spoke_since(&self.network, 1..2).then(|| "something was sent".to_owned())
     }
 }
 
-/// Packets in and out of each device but the loopback.
-fn network() -> BTreeMap<String, [u64; 2]> {
-    let text = fs::read_to_string("/proc/net/dev").unwrap_or_default();
+/// Counters of what went in and out, `[in, out]`.
+///
+/// The devices count every packet, also the kernel's own housekeeping: looking for an IPv6 router again and again, or
+/// asking whose an address is. The protocols count only what is said, but over the loopback too. Something was said to
+/// the outside when both moved.
+#[derive(Default, PartialEq, Eq)]
+struct Network {
+    devices: BTreeMap<String, [u64; 2]>,
+    said: [u64; 2],
+}
+
+impl Network {
+    fn now() -> Self {
+        let text = fs::read_to_string("/proc/net/dev").unwrap_or_default();
+        let devices = text
+            .lines()
+            .filter_map(|line| {
+                let (name, counts) = line.split_once(':')?;
+                let counts: Vec<u64> = counts.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+                Some((name.trim().to_owned(), [*counts.get(1)?, *counts.get(9)?]))
+            })
+            .filter(|(name, _)| name != "lo")
+            .collect();
+        // Everything over IPv4; TCP, which both share; and over IPv6 all but neighbour and router messages.
+        let four = fs::read_to_string("/proc/net/snmp").unwrap_or_default();
+        let six = fs::read_to_string("/proc/net/snmp6").unwrap_or_default();
+        let of = |names: &[&str]| -> u64 { names.iter().map(|name| in_pairs(&four, name) + in_lines(&six, name)).sum() };
+        Self {
+            devices,
+            said: [
+                of(&["Ip:InReceives", "Tcp:InSegs", "Udp6InDatagrams", "Udp6NoPorts", "Icmp6InEchos", "Icmp6InEchoReplies"]),
+                of(&["Ip:OutRequests", "Tcp:OutSegs", "Tcp:RetransSegs", "Udp6OutDatagrams", "Icmp6OutEchos",
+                    "Icmp6OutEchoReplies"]),
+            ],
+        }
+    }
+
+    fn spoke_since(&self, was: &Self, ways: std::ops::Range<usize>) -> bool {
+        self.devices.keys().ne(was.devices.keys())
+            || ways.into_iter().any(|way| {
+                let packets = |of: &Self| of.devices.values().map(|counts| counts[way]).sum::<u64>();
+                packets(self) != packets(was) && self.said[way] != was.said[way]
+            })
+    }
+}
+
+/// A counter of `/proc/net/snmp`, where a line of names comes before a line of numbers.
+fn in_pairs(text: &str, name: &str) -> u64 {
+    let Some((group, name)) = name.split_once(':') else { return 0 };
+    let mut lines = text.lines().filter(|line| line.split(':').next() == Some(group));
+    let (Some(names), Some(numbers)) = (lines.next(), lines.next()) else { return 0 };
+    let at = names.split_whitespace().position(|it| it == name);
+    at.and_then(|at| numbers.split_whitespace().nth(at)?.parse().ok()).unwrap_or(0)
+}
+
+fn in_lines(text: &str, name: &str) -> u64 {
     text.lines()
-        .filter_map(|line| {
-            let (name, counts) = line.split_once(':')?;
-            let counts: Vec<u64> = counts.split_whitespace().filter_map(|n| n.parse().ok()).collect();
-            Some((name.trim().to_owned(), [*counts.get(1)?, *counts.get(9)?]))
-        })
-        .filter(|(name, _)| name != "lo")
-        .collect()
+        .find_map(|line| line.strip_prefix(name)?.trim().parse().ok())
+        .unwrap_or(0)
 }
