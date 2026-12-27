@@ -34,6 +34,13 @@ then compares, so nothing can change between the check and the switch:
 
 The copy starts with no way out, and one that tried to reach the outside is not used.
 
+## Several steps ahead
+
+Copies form a chain: each is made of the one before, once its command has ended. An Enter moves the person to the first
+link, and the rest of the chain stands, since it was made of that very machine. Both promises are kept at every link: the
+machine a copy was made of is watched from then on, whether the person is in it yet or not, and whatever makes a copy
+useless makes all after it so.
+
 ## Pieces, each with its tests
 
 1. `core`: marks in the terminal's output, guessing, and every decision, without any I/O. Unit tests, and random orders
@@ -45,5 +52,5 @@ The copy starts with no way out, and one that tried to reach the outside is not 
 
 ## Not in this part
 
-Holding a guessed command at the network until Enter (it is thrown away for now), better guessing, several guesses at
-once, and shells other than bash.
+Holding a guessed command at the network until Enter (it is thrown away for now), guessing two
+different commands at once, and shells other than bash.
