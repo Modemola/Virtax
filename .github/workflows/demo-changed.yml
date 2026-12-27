@@ -1,0 +1,30 @@
+name: demo-changed
+on:
+  push:
+    paths: [.github/workflows/demo-changed.yml]
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env: { VIRTAX_VERSION: "0.1.22" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with: { path: "~/.cargo/registry\ntarget", key: "whole-${{ hashFiles('Cargo.lock') }}" }
+      - name: Build and install virtax side by side
+        run: |
+          (cargo build --release -p already && cargo build --release --target x86_64-unknown-linux-musl -p already-agent) > build.txt 2>&1 & build=$!
+          tests/cluster.sh
+          wait $build || { cat build.txt; exit 1; }
+          pip install -q --break-system-packages pyte
+      - run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          VIRTAX_API_KEY=$(cat .virtax-state/api-key); echo "::add-mask::$VIRTAX_API_KEY"; export VIRTAX_API_KEY
+          export VIRTAX_API=$(cat .virtax-state/at)
+          DISK=$(vx disk from-image docker.io/library/python:3.12-slim --name python | grep -oE 'dsk_[0-9a-f]+' | head -1); export DISK
+          vx disk wait "$DISK"; echo READY
+          export ALREADY=$PWD/target/release/already AGENT=$PWD/target/x86_64-unknown-linux-musl/release/already-agent
+          python3 demo/record.py changed already; code=$?
+          echo "CAST $(tar cz -C demo changed.json already.cast | base64 -w0)"; exit $code

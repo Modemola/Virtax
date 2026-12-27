@@ -81,7 +81,7 @@ way, but yours are not these.
 | try a database migration until it is right | 35 to 50 s | **19 to 43% less** |
 | look around, hardly anything twice | 15 to 18 s | 4% less to 3% more over four runs: noise, no copy was made |
 
-The recording above is the kindest case, three commands given one right after the other after a pause of 12 s. Over twelve
+The recording at the top is the kindest case, three commands given one right after the other after a pause of 12 s. Over twelve
 runs, two rounds of it took 17.8 to 24.1 s of waiting plainly, 16.4 to 20.6 s with one step ahead, and 7.7 to 13.3 s
 with three.
 

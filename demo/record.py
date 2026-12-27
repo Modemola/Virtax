@@ -81,5 +81,47 @@ def record(kind):
     test.tearDown()
 
 
+BIG_ORDER = ("import sqlite3; db = sqlite3.connect('/root/shop.db'); "
+             "db.execute(\"update orders set vat = 1000000000 where id = (select min(id) from orders where day like '2026-07%')\"); db.commit()")
+
+
+def record_changed():
+    """The guess is there; then a big order comes in from elsewhere, and what was guessed is no longer so."""
+    test = Test("test_1_right_guesses_one_after_another"); test._testMethodName = "demo-changed"; test.setUp()
+    for name, text in (("restore.py", RESTORE), ("migrate.py", MIGRATE), ("report.py", REPORT)):
+        vx("machine", "fs", "write", test.machine, f"/root/{name}", give=text.encode())
+    os.environ["ALREADY_STEPS"] = "1"
+    test.terminal = t = Terminal(test.machine, test.state, show=True)
+    frames, began, feed = [], time.monotonic(), t.stream.feed
+    at = lambda: round(time.monotonic() - began, 4)
+    def keep(got):
+        frames.append([at(), "o", got.decode("utf8", "replace")]); feed(got)
+    t.stream.feed = keep
+    def shows(what, wait=40):
+        end = time.monotonic() + wait
+        while not any(what in line for line in t.lines()[-1:]):
+            assert time.monotonic() < end, (what, t.lines(), t.events())
+            t.read(0.1)
+    def pause(seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            t.read(end - time.monotonic())
+    t.until("133;B;1\x07", 30)
+    t.run("cd /root; PS1=${PS1//'\\u@\\h:\\w'/shop}")
+    for line in (*LOOP, *LOOP[:2]):
+        t.run(line)
+    frames.append([at(), "o", "\x1b[2J\x1b[Hshop# "]); frames.append([at(), "m", "start"])
+    shows("best 2026-03"); pause(3)
+    frames.append([at(), "m", "order"])
+    vx("machine", "exec", test.now(), "--", "python3", "-c", BIG_ORDER)
+    frames.append([at(), "m", "ordered"])
+    shows("best 2026-07"); pause(3)
+    t.run("python3 report.py"); pause(2)
+    print("changed:", "; ".join(" ".join(str(v) for v in e.values()) for e in t.events()), flush=True)
+    with open(HERE / "changed.json", "w") as out:
+        json.dump(frames, out)
+    test.tearDown()
+
+
 for kind in sys.argv[1:] or ("plain", "already"):
-    record(kind)
+    record_changed() if kind == "changed" else record(kind)
