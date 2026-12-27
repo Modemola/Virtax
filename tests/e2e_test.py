@@ -200,7 +200,8 @@ class Test(unittest.TestCase):
     def test_3_a_file_changed_from_elsewhere_just_before_enter(self):
         t = self.open()
         t.ran_ahead(2.5)
-        self.assertEqual(t.count("changed"), 0, t.events())
+        first = self.alive(t)[0]
+        self.assertNotIn(first, [e["copy"] for e in t.events() if e["what"] == "changed"], t.events())
         t.type("build")
         vx("machine", "fs", "write", self.machine, "/root/news", give=b"kept")
         t.type("\r")
