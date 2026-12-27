@@ -130,7 +130,7 @@ class Test(unittest.TestCase):
         disk = identity("dsk", vx("disk", "copy", DISK))
         self.network = identity("net", vx("network", "create", "--name", self._testMethodName[:30].strip("_").replace("_", "-")))
         self.machine = identity("mch", vx("machine", "create", disk, "--name", "e2e", "--cpus", "2", "--memory", "1G",
-                                          "--net", f"eth0={self.network}", "--net-name", "eth0=shop", "--", "sleep", "infinity"))
+                                          "--net", f"eth0={self.network}", "--known-as", "eth0=shop", "--", "sleep", "infinity"))
         for _ in range(100):
             if subprocess.run(["vx", "machine", "exec", self.machine, "--", "true"], capture_output=True).returncode == 0:
                 break
