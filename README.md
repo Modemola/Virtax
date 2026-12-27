@@ -18,13 +18,14 @@ And it goes on from there: the copy is itself copied and the command after it ru
 
 ## For an AI agent: see what it did before you say yes
 
-An agent asks whether it may run a command, and you decide by reading it. This one, from a real model asked to "clean up the
-old build files", looks harmless:
+An agent asks whether it may run a command, and you decide by reading it. This one, from a real model asked to clean up old
+build files, looks harmless:
 
     ● Agent: Clean up old build files using clean.sh.
-      wants to run  /shop/clean.sh
-      ✗ it ran and failed in a copy, 0.9 s (your machine is as it was)
+      wants to run  cd /shop && ./clean.sh
+      ✗ it ran and failed in a copy, 0.5 s (your machine is as it was)
       - removes 5138 files, 142.9 MB: /shop/shop.db, /usr/local/lib/libpython3.12.so.1.0, ...
+      │ (what it wrote)
       keep it? [y/n]
 
 `already ask MACHINE` runs each command in a copy of the machine while you read, and shows what it did there: what it wrote, the
