@@ -73,6 +73,20 @@ class Terminal:
                 raise AssertionError(f"no {times}x {what}: {self.events()}\n" + "\n".join(self.lines()))
             self.read(0.02)
 
+    def ran_ahead(self, needs, wait=20):
+        """Waits until the copy made last has run its command for so many seconds."""
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            last = [e for e in self.events() if "copy" in e][-1:]
+            if last and last[0]["what"] == "ahead":
+                until = time.monotonic() + needs
+                while time.monotonic() < until:
+                    self.read(until - time.monotonic())
+                if [e for e in self.events() if "copy" in e][-1:] == last:
+                    return
+            self.read(0.02)
+        raise AssertionError(f"no copy ran ahead: {self.events()}")
+
     def type(self, keys):
         os.write(self.fd, keys.encode())
 
@@ -145,9 +159,7 @@ class Test(unittest.TestCase):
         waited = []
         for number in range(2, 5):
             t.run("echo edit")
-            t.happens("ahead", t.count("copied")); time.sleep(2.8)
-            while t.count("ahead") < t.count("copy"):
-                t.happens("ahead", t.count("copy")); time.sleep(2.8)
+            t.ran_ahead(2.4)
             switches = t.count("switch")
             t.type("build")
             t.read(0.1)
@@ -171,7 +183,7 @@ class Test(unittest.TestCase):
 
     def test_2_a_wrong_guess_leaves_no_trace(self):
         t = self.open()
-        t.happens("ahead", 1); time.sleep(2.5)
+        t.ran_ahead(2.5)
         t.run("echo other")
         self.assertEqual(t.say("$n"), "1")
         self.assertEqual(t.say('"$(cat built)"'), "built 1")
@@ -179,7 +191,7 @@ class Test(unittest.TestCase):
 
     def test_3_a_file_changed_from_elsewhere_just_before_enter(self):
         t = self.open()
-        t.happens("ahead", 1); time.sleep(2.5)
+        t.ran_ahead(2.5)
         self.assertEqual(t.count("changed"), 0, t.events())
         t.type("build")
         vx("machine", "fs", "write", self.machine, "/root/news", give=b"kept")
@@ -191,7 +203,7 @@ class Test(unittest.TestCase):
     def test_4_a_guess_that_reaches_out_is_not_used(self):
         t = self.open(build="build() { python3 -c \"import socket; socket.create_connection(('1.1.1.1',443),1)\" 2>/dev/null"
                             " && r=reached || r=cut-off; n=$((n+1)); echo built $n $r; }")
-        t.happens("ahead", 1); time.sleep(2)
+        t.ran_ahead(2)
         t.type("build\r")
         t.until("built 2 reached")
         self.assertEqual(t.count("switch"), 0, t.events())
@@ -199,7 +211,7 @@ class Test(unittest.TestCase):
 
     def test_5_enter_while_the_guess_still_runs(self):
         t = self.open()
-        t.happens("ahead", 1); time.sleep(0.7)
+        t.ran_ahead(0.7)
         t.type("build\r")
         waited = t.until("built 2")
         t.until("133;B;"); t.until("\x07")
@@ -221,13 +233,13 @@ class Test(unittest.TestCase):
 
     def test_7_the_program_is_killed_and_the_session_goes_on(self):
         t = self.open()
-        t.happens("ahead", 1); time.sleep(2.5)
+        t.ran_ahead(2.5)
         t.type("build\r"); t.until("built 2"); t.until("133;B;"); t.until("\x07")
         self.assertEqual(t.count("switch"), 1, t.events())
         secret = t.say("$secret")
         os.kill(t.pid, signal.SIGKILL); os.waitpid(t.pid, 0)
         self.terminal = t = Terminal(self.machine, self.state)
-        time.sleep(1.5)
+        t.until("133;B;")  # the prompt is drawn again
         self.assertEqual(t.say("$secret $n"), f"{secret} 2")
 
 

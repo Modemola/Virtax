@@ -149,7 +149,7 @@ class Test(unittest.TestCase):
         # A device of its own, so that something can be sent at all.
         tap = os.open("/dev/net/tun", os.O_RDWR)
         fcntl.ioctl(tap, 0x400454CA, struct.pack("16sH22x", b"already0", 0x1001))
-        subprocess.check_call("ip addr add 10.77.0.1/24 dev already0; ip link set already0 up", shell=True)
+        subprocess.check_call("ip link set lo up; ip addr add 10.77.0.1/24 dev already0; ip link set already0 up", shell=True)
         time.sleep(0.3)
         while select.select([tap], [], [], 1.5)[0]:
             os.read(tap, 2048)  # what the kernel says as the device comes up
@@ -161,7 +161,9 @@ class Test(unittest.TestCase):
         packets = len(os.read(tap, 2048))
         self.assertGreater(packets, 0)
         self.assertEqual(self.agent.ask("outside 1"), "outside 1 no")
-        # Nor is talk between the machine's own programs.
+        self.assertEqual(self.hold(), "held 1 same")
+        # Nor is talk between the machine's own programs. (Both at once count as sent: when in doubt, it was.)
+        self.agent.ask("mark 1")
         inside = socket.create_server(("127.0.0.1", 0)); socket.create_connection(inside.getsockname()).close()
         self.assertEqual(self.agent.ask("outside 1"), "outside 1 no")
         self.assertEqual(self.hold(), "held 1 same")
