@@ -1,80 +1,97 @@
 # Already
 
-A terminal for [virtax](https://github.com/boxd-sh/virtax) machines that has often run your next commands before you
-press Enter.
+A terminal for [virtax](https://github.com/boxd-sh/virtax) machines that has often run your next command before you
+press Enter, and shows you how it went while you can still say no.
+
+    shop# python3 migrate.py  ✓ 6.3 s  migrated 1000000 orders, vat total 32850918.27
+          └ in grey: you have typed nothing yet. → takes it, Enter runs it: it has already run.
 
 At each prompt it guesses what you will type, makes a copy of the whole running machine, and runs the guess there. When
 you press Enter and the guess was right, your terminal goes on in the copy, where the command has already run: the same
 shell with the same variables, jobs and files, and the result on the screen. When the guess was wrong, or anything in
 your machine changed in the meantime, the copy is thrown away and the command runs as in any terminal.
 
-It goes on from there: when the guess is done, the copy is itself copied and the command after it runs in that one, up to
-three ahead. Each Enter moves you one machine along.
-
 Because it is the machine that is copied, it works for commands that *change* things: a migration, a build, a restart.
+And it goes on from there: the copy is itself copied and the command after it runs in that one, up to three ahead.
 
 ![The same work in a plain terminal and with Already](demo/already.gif)
 
-The keys and pauses are scripted (`demo/record.py`) and the same on both sides; machine, database and times are real. A
-round is three commands (restore a database, migrate it, report on it), given after a pause of 12 s and then 1 s apart.
-It is done twice: in the first round Already has seen the commands only once. All waiting added up, on three machines of
-GitHub's; the recording is the first:
+## Try it
 
-| | plain terminal | one step ahead | three steps ahead |
-|---|---|---|---|
-| 1 | 16.2 s | 13.3 s | 6.6 s |
-| 2 | 17.9 s | 13.4 s | 6.6 s |
-| 3 | 17.4 s | 13.9 s | 14.1 s |
+You need a virtax cluster, `vx`, and Linux on x86-64. A spare host becomes a cluster of one with
+`VIRTAX_VERSION=0.1.22 tests/cluster.sh`, which is how our tests make theirs.
+
+    curl -fsSL https://raw.githubusercontent.com/Modemola/Virtax/main/install.sh | sh
+    export VIRTAX_API=... VIRTAX_API_KEY=...
+    git clone https://github.com/Modemola/Virtax && Virtax/demo/try.sh
+
+`try.sh` makes a machine with a small shop database, opens Already in it, and removes all of it when you leave. Wait a few
+seconds at the first prompt. For a machine of your own that runs and has bash: `already MACHINE`.
+
+After a switch the session goes on in a copy. The machine you named is stopped and kept, never removed. Give the same
+name again to come back to the session.
+
+To build it: `cargo build --release --target x86_64-unknown-linux-musl -p already-agent`, then the same with `-p already` and
+`ALREADY_AGENT` set to the path of the first.
+
+## What it is worth
+
+Whole sessions of work, about 20 commands each, on machines of GitHub's (`measure/sessions.py`). Nothing is known at the start,
+guesses go wrong, and all waiting counts, also what copies cost. The scripts and pauses are ours: a person's vary the same
+way, but yours are not these.
+
+@TABLE@
+
+These are machines within GitHub's machines, where a copy costs far more than on a server of your own: see below.
 
 ## Two promises
 
 1. **Nothing is lost.** What you typed and what was on the screen carry over the switch.
 2. **An outdated copy is never used.** On Enter every process of your machine is stopped, and it is compared with how it
-   was when the copy was made. Only then does the terminal move. A copy cannot reach the network; one that tried is not used.
+   was when the copy was made. Only then does the terminal move. A copy cannot reach the network; one that tried is not
+   used, and what it said is not shown.
 
-How both work is in [docs/PLAN.md](docs/PLAN.md).
+How both work is in [docs/PLAN.md](docs/PLAN.md). In the tests something writes a file at about the moment of Enter, from
+150 ms before it to 190 ms after: every write that was seen was kept.
 
-## Run it
+## What it uses of virtax
 
-You need a virtax cluster and a running machine with bash in it. `tests/cluster.sh` makes one of a spare Linux host.
-
-    cargo build --release -p already
-    cargo build --release --target x86_64-unknown-linux-musl -p already-agent
-    export VIRTAX_API=... VIRTAX_API_KEY=...
-    target/release/already MACHINE --agent target/x86_64-unknown-linux-musl/release/already-agent
-
-After a switch the session goes on in a copy. The machine you named is stopped and kept, never removed. Give the same
-name again to come back to the session.
+- **Points of a running machine**, some 0.2 s each here. A copy is started before the point's memory is saved to the pool:
+  virtax allows that on the same worker, and it saves seconds.
+- **Commands the machine keeps**: the shell and the agent live in the machine's memory, so a copy has them too, and Already
+  joins the copy's own.
+- **Egress for each net**: a copy starts with none, and gets the original's with the switch, and its names on the network.
+- **Labels**, to find what a killed Already left behind, and where a session went on.
 
 ## What it does not do
 
 - **A copy is not free.** Machines share their memory after one is made, and the first write to each page of 4 KiB leaves
-  the machine: 16 to 23 µs each on our test machines, so work that touches much memory runs up to three times as long in a
-  copy. These are machines within GitHub's machines, where leaving one costs 6 to 18 times what it costs on the server
-  itself (`spike/cost.c`), so we expect far less on a server of your own; we have not had one to measure it on.
-- So Already learns how long each command takes in a copy and otherwise, and how long you pause before it, and makes a copy
-  only for what should then come at least 0.3 s sooner. If you never pause, it does nothing. If your machine is never at
-  rest, it soon stops trying.
-- It guesses what followed the last command or two before. It guesses nothing it has not seen in the session.
-- Each step ahead is a machine that runs, up to three at once; `ALREADY_STEPS=1` keeps it to one.
-- A guess that needs the network runs only when you press Enter.
+  the machine: 16 to 23 µs each on our test machines, where leaving one costs 6 to 18 times what it costs on the server
+  itself (`spike/cost.c`). A database restore took four times as long in a copy. We have had no server to measure on.
+- So Already learns how long each command takes in a copy and otherwise, and how long you pause before it, and makes copies
+  only when the whole chain should come sooner. If you never pause, it does nothing. If your machine is never at rest, it
+  soon stops trying. The first time it can still be wrong, and that is what it costs you.
+- It guesses what followed the last command or two before, from what it saw and from the shell's own history. What it
+  learned is kept in `~/.local/state/already`, for you alone to read; a command begun with a space is not kept.
+- **A command that needs the network runs when you press Enter**, not before. We tried to hold one at the network until then:
+  a name lookup in a sealed copy fails at once, and a paused machine's timeouts go on, so it could fail where the plain
+  command would not.
 - A command that asks for the time gives the time it was run ahead.
 - After a switch the machine has another identity and another address, and connections from outside are gone. Whatever
   is sent to the old machine through the virtax API during a switch does not reach the new one.
 - A program that only changes its own memory does not count as a change; the copy goes on with that program as it was
   when the copy was made.
-- Killed (not left), it leaves the copy it was working with; those are labelled `already=copy`. So is the machine a
-  session goes on in: look before removing.
+- Each step ahead is a machine that runs, up to three at once; `ALREADY_STEPS=1` keeps it to one.
 - One disk, bash, x86-64.
 
 ## Tests
 
-`cargo test -p already-core`, `tests/shell_test.py`, `tests/agent_test.py`, and `tests/e2e_test.py` on a real cluster; see
-[the workflow](.github/workflows/already.yml).
+`cargo test -p already-core`, `tests/shell_test.py`, `tests/agent_test.py`, and on a real cluster `tests/e2e_test.py` and
+`tests/try_test.py`; [the workflow](.github/workflows/already.yml) runs all of them for every change.
 
 ## What came before
 
 Running ahead of the user is old: Speculator (2005) did it in the kernel. In this hackathon, MITOSIS runs predicted
 requests to a service in copies of its machine. Already does it for the terminal a person types in.
 
-Made for the virtax Holiday Hackathon; everything here was written during it.
+Made for the virtax Holiday Hackathon; everything here was written during it. Apache 2.0.
