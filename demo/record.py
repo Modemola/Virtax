@@ -116,8 +116,13 @@ def record_changed():
     moved = os.path.exists(f"{test.state}/already/{test.machine}")
     vx("machine", "exec", test.now() if moved else test.machine, "--", "python3", "-c", BIG_ORDER)
     frames.append([at(), "m", "ordered"])
-    shows("best 2026-07"); pause(3)
-    t.run("python3 report.py"); pause(2)
+    t.happens("discard", 1); pause(3)
+    assert "best 2026" not in t.lines()[-1], t.lines()
+    frames.append([at(), "m", "typing"])
+    for key in "python3 report.py":
+        t.type(key); pause(0.08)
+    t.type("\r"); t.until("133;C;"); t.until("133;B;"); t.until("\x07"); pause(2)
+    assert "best 2026-07" in t.lines()[-2], t.lines()
     print("changed:", "; ".join(" ".join(str(v) for v in e.values()) for e in t.events()), flush=True)
     with open(HERE / "changed.json", "w") as out:
         json.dump(frames, out)
