@@ -53,7 +53,7 @@ struct Session {
     /// The copy asked for last, while it is made.
     making: Option<CopyId>,
     runs: HashMap<CopyId, Run>,
-    /// Where the marks on the agent's side stop: without an agent nothing is guessed.
+    /// Without an agent nothing can be checked, so nothing is guessed.
     blind: bool,
     heard: mpsc::Sender<Heard>,
     made: mpsc::Sender<(CopyId, Result<World, Failed>)>,
@@ -84,7 +84,8 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
         copies: HashMap::new(),
         making: None,
         runs: HashMap::new(),
-        blind: false,
+        // For comparing: the same terminal, that never guesses.
+        blind: std::env::var_os("ALREADY_NEVER").is_some(),
         heard,
         made,
         timers,

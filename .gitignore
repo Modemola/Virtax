@@ -6,3 +6,5 @@ virtax-install
 build.txt
 one.txt
 two.txt
+demo/*.cast
+__pycache__
