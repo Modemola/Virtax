@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use crate::guess::History;
+use crate::guess::{History, Ran};
 use crate::marks::{ASK, CLEAR, Mark, Marks, Piece};
 
 /// Which copy, counted from 1 over a session.
@@ -157,8 +157,13 @@ pub struct Brain {
     quiet: u64,
     /// The time, in milliseconds.
     now: u64,
-    /// When the command that runs in the original began.
-    ran: Option<u64>,
+    /// When the command that runs now began, and whether that was in a copy.
+    ran: Option<(u64, bool)>,
+    /// When the prompt came, and the Enter that is waiting or was last given.
+    asked: u64,
+    given: u64,
+    /// The original was copied since its last command: it is slower for a while.
+    slowed: bool,
     do_: Vec<Action>,
 }
 
@@ -233,6 +238,7 @@ impl Brain {
                 out.extend_from_slice(ASK);
                 self.do_.push(Action::Type(out));
                 self.enters += 1;
+                self.given = self.now;
                 self.enter = Some(Enter {
                     number: self.enters,
                     line: None,
@@ -272,8 +278,15 @@ impl Brain {
                 Piece::Mark(Mark::Prompt(prompt)) if prompt != self.prompt => {
                     self.prompt = prompt;
                     self.fresh = true;
-                    if let Some(ran) = self.ran.take() {
-                        self.history.took(self.now.saturating_sub(ran));
+                    self.asked = self.now;
+                    if let Some((began, ahead)) = self.ran.take() {
+                        let took = self.now.saturating_sub(began);
+                        self.history.ran(match (ahead, self.slowed) {
+                            (true, _) => Ran::Ahead(took),
+                            (false, true) => Ran::Slowed(took),
+                            (false, false) => Ran::Plainly(took),
+                        });
+                        self.slowed = false;
                     }
                     if self.chain.front().is_some_and(|guess| guess.prompt != prompt) {
                         self.discard_all(Why::OtherCommand);
@@ -340,13 +353,14 @@ impl Brain {
         self.do_.push(Action::Adopt(id));
         self.original = id;
         self.quiet = 0;
-        self.history.add(&guess.line);
+        self.history
+            .add(&guess.line, Some(self.given.saturating_sub(self.asked)));
         match guess.ended {
             Some(ended) => {
-                self.history.took(ended.saturating_sub(guess.began));
+                self.history.ran(Ran::Ahead(ended.saturating_sub(guess.began)));
                 self.ran = None;
             }
-            None => self.ran = Some(guess.began),
+            None => self.ran = Some((guess.began, true)),
         }
         self.fresh = false;
         self.marks = guess.marks;
@@ -365,8 +379,8 @@ impl Brain {
         }
         self.discard_all(why);
         if let Some((_, line)) = &enter.line {
-            self.history.add(line);
-            self.ran = Some(self.now);
+            self.history.add(line, Some(self.given.saturating_sub(self.asked)));
+            self.ran = Some((self.now, false));
         }
         // Until a new prompt, an Enter is not asked about: it may go on an unfinished line.
         self.fresh = false;
@@ -406,10 +420,14 @@ impl Brain {
             _ => return,
         };
         let ahead: Vec<&str> = self.chain.iter().map(|guess| guess.line.as_str()).collect();
-        let Some(line) = self.history.next(&ahead, steps - ahead.len()) else {
+        let Some(line) = self
+            .history
+            .next(&ahead, steps - ahead.len(), self.now.saturating_sub(self.asked))
+        else {
             return;
         };
         let line = line.to_owned();
+        self.slowed |= of == self.original;
         self.copies += 1;
         self.chain.push_back(Guess {
             id: self.copies,

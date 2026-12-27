@@ -22,6 +22,10 @@ fn entered(actions: &[Action]) -> bool {
     actions.contains(&Action::Type(b"\r".to_vec()))
 }
 
+fn later(brain: &mut Brain, milliseconds: u64) {
+    brain.at(brain.now + milliseconds);
+}
+
 /// A brain at prompt 3, after `edit`, `test`, `edit`: it guesses `test`.
 fn at_prompt() -> (Brain, Vec<Action>) {
     let mut brain = Brain::default();
@@ -29,9 +33,10 @@ fn at_prompt() -> (Brain, Vec<Action>) {
     for (n, line) in ["edit", "test", "edit"].iter().enumerate() {
         let n = n as u64;
         let _ = brain.on(prompt(n + 1));
+        later(&mut brain, 5000);
         let _ = brain.on(typed(&format!("{line}\r")));
         assert!(entered(&brain.on(shown(&says(n + 1, line)))));
-        brain.at((n + 1) * 1000);
+        later(&mut brain, 1000);
         last = brain.on(prompt(n + 2));
     }
     (brain, last)
@@ -72,7 +77,7 @@ fn a_right_guess_takes_over_where_the_original_stopped() {
 #[test]
 fn the_time_a_copy_took_is_learned() {
     let mut brain = running();
-    brain.at(3100);
+    later(&mut brain, 100);
     assert!(brain.on(Event::CopyShown(1, "\x1b]133;D;0\x07".into())).is_empty());
     let _ = brain.on(typed("test\r"));
     let _ = brain.on(shown(&says(4, "test")));
@@ -163,9 +168,10 @@ fn a_machine_that_never_rests_is_left_alone_at_new_prompts_too() {
     }
     let _ = brain.on(Event::Changed(copy));
     for (n, line) in [(4, "test"), (5, "edit")] {
+        later(&mut brain, 5000);
         let _ = brain.on(typed(&format!("{line}\r")));
         let _ = brain.on(shown(&says(n, line)));
-        brain.at(n * 1000);
+        later(&mut brain, 1000);
         let next = brain.on(prompt(n + 1));
         assert!(!next.iter().any(|a| matches!(a, Action::Fork { .. })), "{next:?}");
         assert!(next.contains(&Action::After(2400, Timer::Quiet(n + 1))));
@@ -301,9 +307,10 @@ fn three_ahead() -> (Brain, Vec<Action>) {
     let mut last = Vec::new();
     for (n, line) in (1..).zip(["a", "b", "c", "a"]) {
         let _ = brain.on(prompt(n));
+        later(&mut brain, 5000);
         let _ = brain.on(typed(&format!("{line}\r")));
         let _ = brain.on(shown(&says(n, line)));
-        brain.at(n * 1000);
+        later(&mut brain, 1000);
         last = brain.on(prompt(n + 1));
     }
     (brain, last)
@@ -314,13 +321,14 @@ fn runs(brain: &mut Brain, copy: CopyId, n: u64, line: &str) -> Vec<Action> {
     let typed = Action::TypeInCopy(copy, [CLEAR, line.as_bytes(), ASK].concat());
     assert_eq!(brain.on(Event::CopyReady(copy)), [typed]);
     let _ = brain.on(Event::CopyShown(copy, says(n, line).into()));
-    brain.at(brain.now + 1000);
+    later(brain, 1000);
     let next = n + 1;
     let out = format!("$ {line}\r\n\x1b]133;C;{n}\x07did {line}\r\n\x1b]133;D;0\x07$ \x1b]133;B;{next}\x07");
     brain.on(Event::CopyShown(copy, out.into()))
 }
 
 fn enters(brain: &mut Brain, copy: CopyId, n: u64, line: &str) -> Vec<Action> {
+    later(brain, 5000);
     let _ = brain.on(typed(&format!("{line}\r")));
     assert_eq!(brain.on(shown(&says(n, line))), [Action::Hold(copy)]);
     assert_eq!(brain.on(Event::Held(copy, true)), [Action::AskCopy(copy)]);
@@ -457,13 +465,14 @@ fn no_order_of_events_breaks_a_chain() {
             let event = match (random(10), some) {
                 (0, _) if !asked && random(4) == 0 => {
                     asked = true;
+                    later(&mut brain, 5000);
                     (same, kept) = (None, None);
                     typed("?\r")
                 }
                 (2, _) if asked => shown(&says(n, if random(20) == 0 { "x" } else { right })),
                 (3, _) if !asked && !brain.fresh => {
                     n += 1;
-                    brain.at(brain.now + 1000);
+                    later(&mut brain, 1000);
                     prompt(n)
                 }
                 (3, _) if asked && random(20) == 0 => Event::Timer(Timer::Enter(brain.enters)),
@@ -474,7 +483,7 @@ fn no_order_of_events_breaks_a_chain() {
                     let last = living.last().is_some_and(|it| it.0 == id);
                     if last && said.contains(&Action::TypeInCopy(id, b"\r".to_vec())) && random(6) > 0 {
                         living.last_mut().unwrap().3 = true;
-                        brain.at(brain.now + 1000);
+                        later(&mut brain, 1000);
                         Event::CopyShown(id, format!("\x1b]133;D;0\x07$ \x1b]133;B;{}\x07", at + 1).into())
                     } else {
                         actions = said;
