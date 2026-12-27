@@ -473,6 +473,16 @@ fn tried(did: &Did, unsure: Option<Unsure>) -> String {
             "  {RED}! it could not be tried, or the copy did not survive it. Yes runs it in your machine itself, unseen.{END}\n"
         ),
     };
+    let changes = if unsure == Some(Unsure::Failed) {
+        Vec::new()
+    } else {
+        changes(did)
+    };
+    // What is lost comes before all else, whatever the command wrote.
+    let (lost, rest): (Vec<_>, Vec<_>) = changes.into_iter().partition(|(kind, _)| matches!(kind, '-' | '<'));
+    for (kind, line) in lost {
+        text += &format!("  {RED}{BOLD}{kind} {line}{END}\n");
+    }
     let lines: Vec<&str> = did.said.trim_end().lines().collect();
     if lines.len() > SHOWN {
         text += &format!("  {DIM}│ ({} lines before){END}\n", lines.len() - SHOWN);
@@ -480,12 +490,8 @@ fn tried(did: &Did, unsure: Option<Unsure>) -> String {
     for line in &lines[lines.len().saturating_sub(SHOWN)..] {
         text += &format!("  {DIM}│{END} {}\n", line.chars().take(180).collect::<String>());
     }
-    if unsure == Some(Unsure::Failed) {
-        return text;
-    }
-    for (kind, line) in changes(did) {
+    for (kind, line) in rest {
         let colour = match kind {
-            '-' | '<' => "\x1b[1;31m",
             '+' => GREEN,
             ' ' => DIM,
             _ => "",

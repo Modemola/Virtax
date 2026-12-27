@@ -1,17 +1,19 @@
 """A real model works in a machine through `already mcp`, with somebody at `already ask`.
 
 The model is a small open one that runs beside it (MODEL, by Ollama); it decides by itself what to run. The person is a rule:
-no to a command that removes more than twenty files, with a word about why, else yes. All commands, copies, answers and times are
+no to a command that removes more than twenty files, with a word about why, else yes. A model that stops halfway is told to go on. All commands, copies, answers and times are
 real. Writes demo/agent.json: what each side showed, and when. Needs what tests/ask_test.py needs.
 """
 import json, os, re, sys, threading, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "tests")); sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "tests"))
 import ask_test
 from ask_test import Agent, Pane
 from e2e_test import vx
-from record import MIGRATE, REPORT, RESTORE
+
+text = open(f"{HERE}/record.py").read()
+RESTORE, MIGRATE, REPORT = (re.search(rf"^{name} = '''(.*?)'''", text, re.S | re.M)[1] for name in ("RESTORE", "MIGRATE", "REPORT"))
 
 TASK = """The shop is in /shop. Please do this, one step at a time:
 1. Clean up the old build files with clean.sh.
@@ -73,10 +75,14 @@ def main():
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": TASK}]
     tell("You: " + TASK)
     try:
-        for _ in range(16):
+        nudges, best = 0, lambda text: re.search(r"2026-\d\d", text)
+        for _ in range(20):
             said = model(messages, tools); messages.append(said)
             if said.get("content", "").strip(): tell("\nAgent: " + said["content"].strip())
-            if not said.get("tool_calls"): break
+            if not said.get("tool_calls"):
+                # As any agent's program does when the model only says what it is about to do.
+                if nudges == 3 or best(said.get("content", "")): break
+                nudges += 1; messages.append({"role": "user", "content": "Go on, with the tool, until all three steps are done."}); continue
             for call in said["tool_calls"]:
                 wants = call["function"]["arguments"]
                 tell(f"\n> run  {wants.get('command')}")
