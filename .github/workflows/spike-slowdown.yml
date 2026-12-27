@@ -9,8 +9,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kinds: ["captured", "copy", "captured-rest copy-alone"]
-        pool: [/var/lib/virtax/pool.img, /dev/shm/pool.img]
+        kinds: ["captured captured-drop", "captured-drop captured", "drop-captured", "nothing"]
+        pool: [/var/lib/virtax/pool.img]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
