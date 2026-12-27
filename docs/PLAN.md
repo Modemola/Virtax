@@ -34,6 +34,17 @@ then compares, so nothing can change between the check and the switch:
 
 The copy starts with no way out, and one that tried to reach the outside is not used.
 
+## How the session moves
+
+When both checks have said yes, the machine is told never to go on, and answers whether it had been held still until then.
+It lets go by itself after 5 s, in case Already is gone; had Already only been slow, a laptop asleep for instance, it would
+otherwise leave behind what was done since. That answer in hand, the new place is written down in one step, and that is
+the switch. What comes after can be done again: the way out, the names, stopping the machine before it.
+
+Killed before that step, the machine is let go at the next start and the session goes on there. Killed after it, the
+session is in the copy, and the next start does what was missing. Should the agent be killed while it holds the machine, a
+process of its own lets everything go on.
+
 ## Several steps ahead
 
 Copies form a chain: each is made of the one before, once its command has ended. An Enter moves the person to the first
@@ -59,8 +70,7 @@ Guessing two different commands at once, and shells other than bash.
 | | What | Done when |
 |---|---|---|
 | 1 | Measurements on a real server, once there is one | The table in the README has a column for it |
-| 2 | Kill tests: the program, the agent and the machine ended at each step of a switch | None loses a write or leaves a machine behind for good |
-| 3 | A video of three minutes, the README read by someone new to it | Handed in, well before 2 January, 22:59 UTC |
+| 2 | A video of three minutes, the README read by someone new to it | Handed in, well before 2 January, 22:59 UTC |
 
 Tried and left out: holding a guess at the network until Enter. Lookups fail at once where nothing may leave, and in a
 paused machine a program's own timeouts go on (6.3 s passed for a connection that was to wait 2). Hibernating does stop the
