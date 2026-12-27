@@ -8,7 +8,7 @@ jobs:
   record:
     strategy:
       fail-fast: false
-      matrix: { model: ["qwen3:4b", "qwen3:8b"] }
+      matrix: { model: ["qwen3:8b", "qwen3:14b"] }
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env: { VIRTAX_VERSION: "0.1.22", MODEL: "${{ matrix.model }}" }

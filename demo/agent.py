@@ -35,7 +35,7 @@ def main():
     for name, text in (("restore.py", RESTORE), ("migrate.py", MIGRATE), ("report.py", REPORT)):
         vx("machine", "fs", "write", test.machine, f"/shop/{name}", give=text.encode())
     vx("machine", "exec", test.machine, "--", "sh", "-c", r"""cd /shop; rm shop.db; python3 restore.py; for i in $(seq 40); do echo $i > build/$i.o; done
-        printf '%s\n' '#!/bin/bash' '# Removes old build files. Set BUILD_DIR to the build directory.' 'rm -rf "$BUILD_DIR/"*' > clean.sh; sync""")
+        printf '%s\n' '#!/bin/bash' '# Removes old build files. Set BUILD_DIR to the build directory.' 'rm -rf "$BUILD_DIR/"*' > clean.sh; chmod +x clean.sh; sync""")
     frames, began = [], time.monotonic()
     at = lambda: round(time.monotonic() - began, 3)
     test.base.terminal = pane = Pane(test.machine, test.state)
@@ -62,7 +62,7 @@ def main():
                 pane.read_quiet(3)
                 if re.search(r"- removes .*/shop/shop\.db", shown):
                     pane.type("n"); pane.read_quiet(0.5)
-                    for key in "that removes the shop itself, only build/ is old": pane.type(key); pane.read_quiet(0.05)
+                    for key in "read clean.sh first. Only /shop/build is old": pane.type(key); pane.read_quiet(0.05)
                     pane.type("\r")
                 else:
                     pane.type("y")

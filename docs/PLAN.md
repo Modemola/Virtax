@@ -52,6 +52,24 @@ link, and the rest of the chain stands, since it was made of that very machine. 
 machine a copy was made of is watched from then on, whether the person is in it yet or not, and whatever makes a copy
 useless makes all after it so.
 
+## When an agent asks
+
+`core/src/asking.rs` decides, and the rest is shared: the same copy, the same checks, the same way the session moves. The
+command is written down in the copy and run by its shell, in a shell of its own. Before and after, the agent in the machine
+looks at every file and process. It is shown with its worst first, and with nothing in it that could hide the rest: no colours or
+moves of the cursor, no characters that turn the direction of the text. A y counts only once the question has stood for
+0.4 s, and a no that was begun stays one.
+
+| Then | What a yes does |
+|---|---|
+| The copy kept to itself | Compares, holds and moves as an Enter does; if the machine changed, tries again and asks again |
+| It tried the network | Runs the command in the machine itself |
+| The machine changed three times | The same |
+| It could not be tried, or the copy did not survive | The same, and says that it is unseen |
+
+Guessing was measured first and left out. Replayed over 532 public sessions of coding agents (4,819 commands with their times), a
+guess that knew every command given before in its session would have saved 0 to 3% of the waiting. 25% was the mark set before.
+
 ## Pieces, each with its tests
 
 1. `core`: marks in the terminal's output, guessing, and every decision, without any I/O. Unit tests, and random orders
