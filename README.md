@@ -25,7 +25,7 @@ build files, looks harmless:
 
     ● Agent: Clean up old build files using clean.sh.
       wants to run  cd /shop && ./clean.sh
-      ✗ it ran and failed in a copy, 0.5 s (your machine is as it was)
+      ✗ it ran and failed in a copy, 1.1 s (your machine is as it was)
       - removes 5138 files, 142.9 MB: /shop/shop.db, /usr/local/lib/libpython3.12.so.1.0, ...
       │ (what it wrote)
       keep it? [y/n]
