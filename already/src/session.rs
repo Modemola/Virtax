@@ -315,7 +315,7 @@ impl Session {
     async fn adopt(&mut self, id: CopyId) -> Result<(), Failed> {
         let copy = self.copies.remove(&id).ok_or("the copy is gone")?;
         // From here on the session is there, whatever happens to this program.
-        settle(&self.place, &copy.machine.id.to_string())?;
+        settle(&self.place, copy.machine.id.as_ref())?;
         let old = std::mem::replace(&mut self.now, copy);
         old.agent("condemn".to_owned()).await;
         let mut saved = Duration::ZERO;

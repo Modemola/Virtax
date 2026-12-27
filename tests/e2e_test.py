@@ -249,42 +249,62 @@ class Test(unittest.TestCase):
         t.until("133;B;")
         self.assertEqual(t.count("switch"), 1, t.events())
 
-    def test_8_a_write_at_the_very_moment_of_enter_happens_once(self):
-        """Something in the background writes a line at about the time of Enter, a little sooner or later each time.
-        Whichever machine goes on, the line is to be there once, and the command to have run once."""
+    def test_8_a_write_at_the_very_moment_of_enter_is_never_lost(self):
+        """Something in the background writes a stamp, to the screen and to a file, at about the time of Enter. A copy
+        has the same thing running and writes a stamp of its own, so a stamp seen on the screen that is not in the file
+        tells of a machine that was replaced although it had changed."""
         self.terminal = t = Terminal(self.machine, self.state)
         t.until("133;B;1\x07", 30)
-        t.run("cd /root; set +m; n=0; arm() { (sleep 2; echo tick >> /root/ticks) & }")
+        t.run("cd /root; set +m; n=0; arm() { (sleep 2; echo stamp-$(date +%s%N)- | tee -a /root/stamps) & }")
         t.run("build() { python3 -c 'import time; time.sleep(0.8)'; n=$((n+1)); echo built $n | tee -a /root/built; }")
         t.run("arm"); t.run("build"); time.sleep(2)
-        used = []
-        for number in range(2, 16):
+        used, tries = [], 18
+        for number in range(2, 2 + tries):
+            t.run(f": {number}")  # never seen before, so that arm is not run ahead
             t.run("arm")
-            # The line is written 2 s from here, or some milliseconds less.
-            switches, enter = t.count("switch"), time.monotonic() + 1.8 + (number - 2) * 0.035
+            # The stamp is written about 2 s from here.
+            switches, enter = t.count("switch"), time.monotonic() + 1.85 + (number - 2) * 0.02
             while time.monotonic() < enter:
                 t.read(enter - time.monotonic())
             t.type("build\r"); t.until(f"built {number}"); t.until("133;B;"); t.until("\x07")
             used.append(t.count("switch") - switches)
-            time.sleep(0.5)
-        print("\ncopy used, with Enter from 200 ms before the write to 255 ms after it:", used)
-        self.assertEqual(t.say('"$(wc -l < ticks) $(sort -u built | wc -l) $(wc -l < built)" $n'), "15 15 15 15")
-        self.assertEqual((used[:3], used[-5:]), ([1] * 3, [0] * 5), "used before the write, and never after it")
+            time.sleep(0.4)
+            t.read(0)
+        while t.read(0.5):
+            pass
+        print("\ncopy used, with Enter from 150 ms before the write to 190 ms after it:", used)
+        seen = set(re.findall(rb"stamp-(\d+)-", t.wrote))
+        kept = re.findall(r"stamp-(\d+)-", vx("machine", "exec", self.now(), "--", "cat", "/root/stamps"))
+        print(f"{len(seen)} stamps seen, {len(kept)} kept")
+        self.assertEqual({stamp.decode() for stamp in seen} - set(kept), set(), "seen, and lost")
+        self.assertEqual(len(kept), tries + 1)
+        self.assertEqual(t.say('"$(sort -u built | wc -l) $(wc -l < built)" $n'), f"{tries + 1} {tries + 1} {tries + 1}")
+        self.assertEqual((used[:3], used[-3:]), ([1] * 3, [0] * 3), "used before the write, and not after it")
 
     def test_9_how_fast_a_machine_is_after_a_switch(self):
-        """Not a promise, a measure: the same work before a switch, right after it, and again."""
+        """Not a promise, a measure: the same work before a switch and right after it."""
         self.terminal = t = Terminal(self.machine, self.state)
         t.until("133;B;1\x07", 30)
-        t.run("cd /root; work() { python3 -c 'x = [str(i) for i in range(3000000)]; open(\"big\", \"w\").write(\"\".join(x))'; }")
-        t.run("build() { sleep 0.5; echo built; }")
-        def work():
-            began = time.monotonic(); t.type("work\r"); t.until("133;C;"); t.until("133;B;"); t.until("\x07")
-            return time.monotonic() - began
-        before = [work() for _ in range(3)]
+        t.run("cd /root; measure() { python3 measure.py; }; build() { sleep 0.5; echo built; }")
+        vx("machine", "fs", "write", self.machine, "/root/measure.py", give=b"""
+import os, time
+def took(work):
+    began = time.monotonic(); work(); return f"{time.monotonic() - began:.2f}"
+def disk():
+    with open("big", "wb") as out: out.write(bytes(1 << 20) * 100); os.fsync(out.fileno())
+print("processor", took(lambda: sum(range(20_000_000))), "memory", took(lambda: bytearray(b"x") * (300 << 20)), "disk", took(disk), "s;")
+""")
+        def measure():
+            t.type("measure\r"); t.until("processor"); start = t.seen; t.until("s;")
+            print("   processor" + t.wrote[start:t.seen].decode()); t.until("133;B;"); t.until("\x07")
+        print("\nbefore a switch:")
+        for _ in range(3):
+            measure()
         t.run("echo edit"); t.run("build"); t.run("echo edit"); t.ran_ahead(1.5); t.run("build")
         self.assertEqual(t.count("switch"), 1, t.events())
-        after = [work() for _ in range(4)]
-        print("\nthe same work before a switch:", *(f"{w:.2f}" for w in before), " after it:", *(f"{w:.2f}" for w in after))
+        print("after it:")
+        for _ in range(3):
+            measure()
 
 
 if __name__ == "__main__":
