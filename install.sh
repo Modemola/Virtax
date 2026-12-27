@@ -5,7 +5,7 @@ set -eu
 from=https://github.com/Modemola/Virtax/releases/latest/download
 to=${ALREADY_TO:-$HOME/.local/bin}
 new=$(mktemp -d); trap 'rm -rf "$new"' EXIT
-curl -fsSL "$from/already" -o "$new/already"
+curl -fsSL "$from/already" -o "$new/already" || { echo "no released program to be had; the README says how to build it" >&2; exit 1; }
 curl -fsSL "$from/already.sha256" -o "$new/already.sha256"
 (cd "$new" && sha256sum -c already.sha256 >/dev/null)
 mkdir -p "$to"; install -m 755 "$new/already" "$to/already"
