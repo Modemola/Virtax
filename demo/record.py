@@ -41,7 +41,7 @@ def record(kind):
     os.environ["ALREADY_STEPS"] = {"one": "1"}.get(kind, "3")
     if kind == "plain":
         os.environ["ALREADY_NEVER"] = "1"  # the same terminal, that never guesses
-    test.terminal = t = Terminal(test.machine, test.state)
+    test.terminal = t = Terminal(test.machine, test.state, show=True)
     os.environ.pop("ALREADY_NEVER", None)
     frames, began, waits = [], None, []
     feed = t.stream.feed
