@@ -38,6 +38,8 @@ def run(kind):
     for name in ("RESTORE", "MIGRATE"): vx("machine", "fs", "write", m, f"/root/{name.lower()}.py", give=script(name).encode())
     work(m, "restore", "migrate"); print(f"{kind:14} before", work(m, "restore", "migrate"), flush=True)
     note, at = "", m
+    drop = lambda: vx("machine", "exec", at, "--", "sh", "-c", "sync; echo 1 > /proc/sys/vm/drop_caches")
+    if kind == "drop-captured": drop()
     if kind != "nothing":
         p, d, took = point(m); note = f"capture {took:.2f} s"
         if kind == "captured-rest": time.sleep(20)
@@ -45,6 +47,10 @@ def run(kind):
         if kind.startswith("copy"): t = time.monotonic(); vx("disk", "wait", d); at = copy(p, d); note += f", copy answers {time.monotonic() - t:.2f} s"
         if kind == "copy-rest": time.sleep(20)
         if kind == "copy-alone": vx("machine", "stop", m, "--force")
+    if kind == "captured-drop": drop()
+    for _ in range(50):
+        if "running" in vx("machine", "get", at): break
+        time.sleep(0.1)
     print(f"{kind:14} after ", work(at, "restore"), note, flush=True); print(f"{kind:14} again ", work(at, "migrate", "restore"), flush=True)
     for x in {m, at}: vx("machine", "stop", x, "--force")
 for kind in sys.argv[1:]: run(kind)
