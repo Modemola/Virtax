@@ -40,7 +40,16 @@ Whole sessions of work, about 20 commands each, on machines of GitHub's (`measur
 guesses go wrong, and all waiting counts, also what copies cost. The scripts and pauses are ours: a person's vary the same
 way, but yours are not these.
 
-@TABLE@
+| | waited in a plain terminal | with Already, once on each of three machines |
+|---|---|---|
+| change code, run its tests | 5.5 to 6.7 s | **52%, 52%, 52% less** |
+| change C, build it, run it | 18 to 23 s | **26%, 23%, 23% less** |
+| try a database migration until it is right | 35 to 50 s | **43%, 22%, 20% less** |
+| look around, hardly anything twice | 16 s | 4% less, on one machine: that is noise, no copy was made |
+
+The recording above is the kindest case, three commands given one right after the other after a pause of 12 s. Two rounds of
+it took 23.5, 22.8 and 20.4 s of waiting plainly on three machines, 20.6, 19.7 and 18.5 s with one step ahead, and 11.0,
+10.4 and 10.6 s with three.
 
 These are machines within GitHub's machines, where a copy costs far more than on a server of your own: see below.
 
@@ -66,11 +75,17 @@ How both work is in [docs/PLAN.md](docs/PLAN.md). In the tests something writes 
 ## What it does not do
 
 - **A copy is not free.** Machines share their memory after one is made, and the first write to each page of 4 KiB leaves
-  the machine: 16 to 23 µs each on our test machines, where leaving one costs 6 to 18 times what it costs on the server
-  itself (`spike/cost.c`). A database restore took four times as long in a copy. We have had no server to measure on.
-- So Already learns how long each command takes in a copy and otherwise, and how long you pause before it, and makes copies
-  only when the whole chain should come sooner. If you never pause, it does nothing. If your machine is never at rest, it
-  soon stops trying. The first time it can still be wrong, and that is what it costs you.
+  the machine: 20 to 45 µs each on our test machines, where leaving one costs 6 to 18 times what it costs on the server
+  itself (`spike/cost.c`). We have had no server to measure on.
+- One thing cost far more than that: a program that rewrites a file the machine has cached. On one machine it took 5.8 s
+  before a copy was made and 10.3 s after; on another, with the cache dropped just before the copy, 2.6 s and 3.7 s
+  (`spike/slowdown.py`; one run each, and such machines vary). So just before each copy the agent has the kernel forget the
+  larger files that were written to in the session. They are read from disk again when needed.
+- Already learns how long each command takes in a copy and otherwise, how much memory it is given, what a page costs on this
+  host, and how long you pause, and makes copies only when the whole chain should come sooner. If you never pause, it does
+  nothing. If your machine is never at rest, it soon stops trying. It can still be wrong: single commands in the sessions
+  above took up to 1.7 s longer than plainly.
+- From Enter to the result it is mostly 10 to 40 ms here, but not always: once in the last tests it was 885 ms.
 - It guesses what followed the last command or two before, from what it saw and from the shell's own history. What it
   learned is kept in `~/.local/state/already`, for you alone to read; a command begun with a space is not kept.
 - **A command that needs the network runs when you press Enter**, not before. We tried to hold one at the network until then:
