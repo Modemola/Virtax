@@ -113,7 +113,7 @@ class Test(unittest.TestCase):
         self.assertIn("The person said no, and says: a typo: build\nNothing was changed", text)
         self.assertIn("- removes 4 files", text)
         self.assertEqual(self.there("ls /shop"), "build\nnew\nshop.db")
-        third = agent.run("cd build && rm -rf * && cd .. && ls; exit 3"); pane.answer("y")
+        third = agent.run("cd build && rm -rf * && cd .. && ls -1; exit 3"); pane.answer("y")
         text, failed = agent.said(third)
         self.assertTrue(text.startswith("build\nnew\nshop.db\n[exit status 3]"), text)
         self.assertEqual(self.there("ls /shop/build"), "")
@@ -199,7 +199,7 @@ class Test(unittest.TestCase):
         shown = pane.answer("n"); pane.type("\r")
         self.assertGreater(int(re.search(r"removes (\d+) files", shown)[1]), 1000, shown)
         self.assertTrue(agent.said(first)[1])
-        second = agent.run("cd /shop && BUILD_DIR=build sh clean.sh && ls")
+        second = agent.run("cd /shop && BUILD_DIR=build sh clean.sh && ls -1")
         self.assertRegex(pane.answer("y"), r"- removes 2 files, 0 bytes: /shop/build/1\.o, /shop/build/2\.o")
         self.assertTrue(agent.said(second)[0].startswith("build\nclean.sh\nshop.db\n"))
 
