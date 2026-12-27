@@ -35,6 +35,10 @@ impl Watch {
         })
     }
 
+    pub fn files(&self) -> &Files {
+        &self.files
+    }
+
     pub fn files_fd(&self) -> i32 {
         self.files.fd()
     }

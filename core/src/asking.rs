@@ -321,7 +321,11 @@ impl Asker {
                 }
             }
             Event::CopyFailed(id) => {
-                if self.current.as_ref().is_some_and(|now| now.world == id && !now.itself) {
+                if self
+                    .current
+                    .as_ref()
+                    .is_some_and(|now| now.world == id && !now.itself && now.unsure.is_none())
+                {
                     match self.current.as_ref().map(|now| now.stage) {
                         // It is lost with a yes said to it: nothing was moved yet, so the person is asked again.
                         Some(Stage::Holding | Stage::Keeping | Stage::Condemning) => {

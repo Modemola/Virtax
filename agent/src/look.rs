@@ -78,11 +78,12 @@ impl Look {
     }
 
     /// `GONE BYTES CHANGED NEW STARTED ENDED`, then the largest of each: `KIND BEFORE AFTER NAME`, all parted by tabs.
-    pub fn since(&self, was: &Self) -> String {
+    pub fn since(&self, was: &Self, known: &files::Files) -> String {
         let (mut gone, mut changed, mut new) = (Vec::new(), Vec::new(), Vec::new());
         for (path, before) in &was.files {
             match self.files.get(path) {
                 None => gone.push((before.size, 0, path)),
+                Some(after) if known.is_by_virtax(path, after.inode, after.modified) => {}
                 Some(after) if after != before => changed.push((before.size, after.size, path)),
                 Some(_) => {}
             }
@@ -92,6 +93,9 @@ impl Look {
                 new.push((0, after.size, path));
             }
         }
+        // A directory goes without saying when something in it is told of.
+        within(&mut gone);
+        within(&mut new);
         let names = |of: &BTreeMap<(i32, u64), String>, not: &BTreeMap<(i32, u64), String>| -> Vec<String> {
             let mut names = Vec::new();
             names.extend(
@@ -115,7 +119,9 @@ impl Look {
             ended.len()
         );
         for (kind, list) in [('-', &mut gone), ('~', &mut changed), ('+', &mut new)] {
-            list.sort_by_key(|(before, after, _)| std::cmp::Reverse(*before.max(after)));
+            // What Python keeps for itself comes last, however large.
+            let kept = |path: &Path| path.components().any(|it| it.as_os_str() == "__pycache__");
+            list.sort_by_key(|(before, after, path)| (kept(path), std::cmp::Reverse(*before.max(after))));
             for (before, after, path) in list.iter().take(NAMED) {
                 let _ = write!(
                     out,
@@ -131,4 +137,15 @@ impl Look {
         }
         out
     }
+}
+
+/// Takes out each directory that has something else of the list in it. The list is in the order of its paths.
+fn within(list: &mut Vec<(u64, u64, &PathBuf)>) {
+    let paths: Vec<&PathBuf> = list.iter().map(|it| it.2).collect();
+    let mut at = 0;
+    list.retain(|_| {
+        at += 1;
+        // Paths are ordered part by part, so what is in a directory comes right after it.
+        !paths.get(at).is_some_and(|next| next.starts_with(paths[at - 1]))
+    });
 }
