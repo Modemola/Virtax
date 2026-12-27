@@ -18,6 +18,8 @@ And it goes on from there: the copy is itself copied and the command after it ru
 
 ## For an AI agent: see what it did before you say yes
 
+![A real model at work: its clean-up would have removed 5138 files; it is told no, and does it right](demo/agent.gif)
+
 An agent asks whether it may run a command, and you decide by reading it. This one, from a real model asked to clean up old
 build files, looks harmless:
 

@@ -74,7 +74,7 @@ def main():
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": TASK}]
     tell("You: " + TASK)
     try:
-        nudges, best = 0, lambda text: re.search(r"2026-\d\d", text)
+        nudges, best = 0, lambda text: re.search(r"2026-03|March", text)
         for _ in range(30):
             said = model(messages, tools); messages.append(said)
             if said.get("content", "").strip(): tell("\nAgent: " + said["content"].strip())
