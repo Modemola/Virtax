@@ -36,8 +36,8 @@ name = "ctl-0"
 [[worker]]
 name = "worker-0"
 [worker.storage.pools.local]
-file = "/var/lib/virtax/pool.img"
-size = "20GiB"
+file = "${POOL:-/var/lib/virtax/pool.img}"
+size = "${POOL_SIZE:-20GiB}"
 [[ingress]]
 name = "ingress-0"
 addresses = ["$IP"]
