@@ -28,7 +28,7 @@ fn later(brain: &mut Brain, milliseconds: u64) {
 
 /// A brain at prompt 3, after `edit`, `test`, `edit`: it guesses `test`.
 fn at_prompt() -> (Brain, Vec<Action>) {
-    let mut brain = Brain::default();
+    let mut brain = Brain::guessing(1, History::default(), true);
     let mut last = Vec::new();
     for (n, line) in ["edit", "test", "edit"].iter().enumerate() {
         let n = n as u64;
@@ -78,7 +78,11 @@ fn a_right_guess_takes_over_where_the_original_stopped() {
 fn the_time_a_copy_took_is_learned() {
     let mut brain = running();
     later(&mut brain, 100);
-    assert!(brain.on(Event::CopyShown(1, "\x1b]133;D;0\x07".into())).is_empty());
+    assert_eq!(
+        brain.on(Event::CopyShown(1, "\x1b]133;D;0\x07".into())),
+        [Action::AskCopy(1)]
+    );
+    let _ = brain.on(Event::CopyKept(1, true));
     let _ = brain.on(typed("test\r"));
     let _ = brain.on(shown(&says(4, "test")));
     let _ = brain.on(Event::Held(1, true));
@@ -230,7 +234,7 @@ fn no_order_of_events_breaks_the_promises() {
         seed % below
     };
     let mut adoptions = 0;
-    for _ in 0..20_000 {
+    for _ in 0..30_000 {
         let (mut brain, first) = at_prompt();
         let mut n = 4;
         let mut guess = first.iter().find_map(|a| {
@@ -262,7 +266,7 @@ fn no_order_of_events_breaks_the_promises() {
                     same = Some((some, yes));
                     Event::Held(some, yes)
                 }
-                9 | 10 => {
+                9 | 10 if asked || random(20) == 0 => {
                     let yes = random(8) > 0;
                     kept = Some((some, yes));
                     Event::CopyKept(some, yes)
@@ -303,7 +307,7 @@ fn no_order_of_events_breaks_the_promises() {
 
 /// A brain that guesses three ahead, at prompt 5, after `a`, `b`, `c`, `a`. The first answers are given too.
 fn three_ahead() -> (Brain, Vec<Action>) {
-    let mut brain = Brain::guessing(3);
+    let mut brain = Brain::guessing(3, History::default(), true);
     let mut last = Vec::new();
     for (n, line) in (1..).zip(["a", "b", "c", "a"]) {
         let _ = brain.on(prompt(n));
@@ -324,7 +328,8 @@ fn runs(brain: &mut Brain, copy: CopyId, n: u64, line: &str) -> Vec<Action> {
     later(brain, 1000);
     let next = n + 1;
     let out = format!("$ {line}\r\n\x1b]133;C;{n}\x07did {line}\r\n\x1b]133;D;0\x07$ \x1b]133;B;{next}\x07");
-    brain.on(Event::CopyShown(copy, out.into()))
+    assert_eq!(brain.on(Event::CopyShown(copy, out.into())), [Action::AskCopy(copy)]);
+    brain.on(Event::CopyKept(copy, true))
 }
 
 fn enters(brain: &mut Brain, copy: CopyId, n: u64, line: &str) -> Vec<Action> {
@@ -414,6 +419,8 @@ fn no_order_of_events_breaks_a_chain() {
         let mut living: Vec<(CopyId, CopyId, u64, bool)> = Vec::new();
         let (mut original, mut n, mut row) = (0, 5, 0);
         let (mut asked, mut same, mut kept) = (false, None, None);
+        // The questions a copy has not answered, and whether each came after the original was held still.
+        let mut asks: VecDeque<(CopyId, bool)> = VecDeque::new();
         let mut actions = first;
         for _ in 0..250 {
             for action in actions.drain(..) {
@@ -447,7 +454,11 @@ fn no_order_of_events_breaks_a_chain() {
                         in_a_row = in_a_row.max(row);
                         n += u64::from(ended);
                     }
-                    Action::TypeInCopy(id, _) | Action::AskCopy(id) => {
+                    Action::AskCopy(id) => {
+                        assert!(living.iter().any(|it| it.0 == id));
+                        asks.push_back((id, asked && same == Some((id, true))));
+                    }
+                    Action::TypeInCopy(id, _) => {
                         assert!(living.iter().any(|it| it.0 == id));
                     }
                     Action::Type(bytes) if bytes == b"\r" => asked = false,
@@ -496,9 +507,12 @@ fn no_order_of_events_breaks_a_chain() {
                     same = Some((id, yes));
                     Event::Held(id, yes)
                 }
-                (9, Some((id, ..))) if asked => {
-                    let yes = random(12) > 0;
-                    kept = Some((id, yes));
+                (9, _) if !asks.is_empty() => {
+                    let (id, after) = asks.pop_front().unwrap();
+                    let yes = random(60) > 0;
+                    if after {
+                        kept = Some((id, yes));
+                    }
                     Event::CopyKept(id, yes)
                 }
                 _ => continue,
@@ -510,4 +524,107 @@ fn no_order_of_events_breaks_a_chain() {
         adoptions > 5000 && in_a_row >= 3,
         "it reaches the switch: {adoptions}, {in_a_row}"
     );
+}
+
+/// At a prompt where `test` was guessed; the copy says what is given, and kept to itself.
+fn showing(said: &str) -> (Brain, Vec<Action>) {
+    let (mut brain, _) = at_prompt();
+    brain.silent = false;
+    let _ = brain.on(Event::CopyReady(1));
+    let mut all = brain.on(Event::CopyShown(1, says(4, "test").into_bytes()));
+    later(&mut brain, 2100);
+    all.extend(brain.on(Event::CopyShown(1, said.as_bytes().to_vec())));
+    if said.contains("133;D") {
+        assert!(all.contains(&Action::AskCopy(1)));
+        assert!(
+            !screen(&all).contains("2.1 s"),
+            "not before it is known to have kept to itself"
+        );
+        all.extend(brain.on(Event::CopyKept(1, true)));
+    }
+    (brain, all)
+}
+
+const DONE: &str = "test\r\n\x1b]133;C;4\x07one\r\n\x1b[31m3 \x1b]0;x\x07failed\x1b[0m\t\x08!\r\n\r\n\x1b]133;D;1\x07$ \x1b]133;B;5\x07";
+
+fn dim(text: &str) -> String {
+    format!("\x1b7\x1b[?7l\x1b[2m{text}\x1b[0m\x1b[?7h\x1b8")
+}
+
+#[test]
+fn the_guess_is_shown_with_how_it_went() {
+    let (_, all) = showing("test\r\n\x1b]133;C;4\x07one\r\n");
+    assert_eq!(screen(&all), dim("test  \u{2026}"));
+    let (_, all) = showing(DONE);
+    let wanted = [
+        dim("test  \u{2026}"),
+        "\x1b[K".into(),
+        dim("test  \u{2717} 1 2.1 s  3 failed !"),
+    ]
+    .concat();
+    assert_eq!(screen(&all), wanted);
+}
+
+#[test]
+fn what_is_shown_goes_along_with_the_typing_and_leaves_no_trace() {
+    let (mut brain, _) = showing(DONE);
+    // Nothing is behind a key whose echo has not come yet.
+    assert_eq!(screen(&brain.on(typed("t"))), "\x1b[K");
+    assert_eq!(
+        screen(&brain.on(shown("t"))),
+        format!("t{}", dim("est  \u{2717} 1 2.1 s  3 failed !"))
+    );
+    assert_eq!(screen(&brain.on(typed("x"))), "\x1b[K");
+    assert_eq!(screen(&brain.on(shown("x"))), "x");
+    // Something else that writes finds the screen as it left it.
+    let (mut brain, _) = showing(DONE);
+    assert_eq!(screen(&brain.on(shown("\r\n[1] Done"))), "\x1b[K\r\n[1] Done");
+    // A copy that is of no use any more is not shown.
+    let (mut brain, _) = showing(DONE);
+    assert_eq!(screen(&brain.on(Event::Changed(1))), "\x1b[K");
+}
+
+#[test]
+fn the_right_arrow_takes_what_is_shown() {
+    let (mut brain, _) = showing(DONE);
+    let _ = brain.on(typed("te"));
+    let _ = brain.on(shown("te"));
+    assert!(brain.on(typed("\x1b[C")).contains(&Action::Type(b"st".to_vec())));
+    assert!(screen(&brain.on(shown("st"))).contains("\u{2717} 1"));
+    let asked = brain.on(typed("\r"));
+    assert_eq!(asked[0], Action::Type(ASK.to_vec()));
+    // Where nothing is shown it is the key it always was.
+    let (mut brain, _) = showing(DONE);
+    let _ = brain.on(typed("x"));
+    let _ = brain.on(shown("x"));
+    assert_eq!(brain.on(typed("\x1b[C")), [Action::Type(b"\x1b[C".to_vec())]);
+}
+
+#[test]
+fn a_guess_that_needed_the_network_is_dropped_as_it_ends_and_not_made_again() {
+    let (mut brain, _) = at_prompt();
+    brain.silent = false;
+    let _ = brain.on(Event::CopyReady(1));
+    let _ = brain.on(Event::CopyShown(1, says(4, "test").into_bytes()));
+    let _ = brain.on(Event::CopyShown(1, DONE.as_bytes().to_vec()));
+    let dropped = brain.on(Event::CopyKept(1, false));
+    assert!(dropped.contains(&Action::Discard(1, Why::Outside)));
+    assert_eq!(screen(&dropped), "\x1b[K");
+    let again = brain.on(Event::Timer(Timer::Quiet(4)));
+    assert!(!again.iter().any(|a| matches!(a, Action::Fork { .. })), "{again:?}");
+}
+
+#[test]
+fn only_the_answer_given_after_enter_counts() {
+    let mut brain = running();
+    let ended = brain.on(Event::CopyShown(1, "\x1b]133;D;0\x07".into()));
+    assert_eq!(ended, [Action::AskCopy(1)]);
+    let _ = brain.on(typed("test\r"));
+    let _ = brain.on(shown(&says(4, "test")));
+    assert_eq!(brain.on(Event::Held(1, true)), [Action::AskCopy(1)]);
+    assert!(
+        brain.on(Event::CopyKept(1, true)).is_empty(),
+        "that one was asked before"
+    );
+    assert_eq!(brain.on(Event::CopyKept(1, true))[0], Action::Adopt(1));
 }

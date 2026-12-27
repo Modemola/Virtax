@@ -24,11 +24,13 @@ def identity(kind, text):
 class Terminal:
     """`already` in a terminal of its own."""
 
-    def __init__(self, machine, state):
+    def __init__(self, machine, state, show=False):
         self.log = tempfile.mktemp()
         self.pid, self.fd = pty.fork()
         if not self.pid:
             os.environ["XDG_STATE_HOME"] = state
+            if not show:
+                os.environ["ALREADY_HIDE"] = "1"  # so that what is waited for is never the guess
             os.execv(ALREADY, [ALREADY, machine, "--agent", os.environ["AGENT"], "--log", self.log])
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
         self.wrote, self.seen = b"", 0
@@ -128,7 +130,7 @@ class Test(unittest.TestCase):
         disk = identity("dsk", vx("disk", "copy", DISK))
         self.network = identity("net", vx("network", "create", "--name", self._testMethodName[:30].strip("_").replace("_", "-")))
         self.machine = identity("mch", vx("machine", "create", disk, "--name", "e2e", "--cpus", "2", "--memory", "1G",
-                                          "--net", f"eth0={self.network}", "--", "sleep", "infinity"))
+                                          "--net", f"eth0={self.network}", "--net-name", "eth0=shop", "--", "sleep", "infinity"))
         for _ in range(100):
             if subprocess.run(["vx", "machine", "exec", self.machine, "--", "true"], capture_output=True).returncode == 0:
                 break
@@ -162,6 +164,10 @@ class Test(unittest.TestCase):
         t.run("echo edit"); t.run("build", think=3); t.run("echo edit")
         return t
 
+    def machines(self):
+        return re.findall(r"mch_[0-9a-f]+", "\n".join(line.split()[0] for line in vx("machine", "list", "--network", self.network).splitlines()
+                                                       if "mch_" in line))
+
     def now(self):
         return open(f"{self.state}/already/{self.machine}").read()
 
@@ -192,6 +198,65 @@ class Test(unittest.TestCase):
         # The way out is open again.
         reach = "python3 -c \"import socket; socket.create_connection(('1.1.1.1',443),5); print('reached')\""
         self.assertEqual(t.say(f"\"$({reach})\""), "reached")
+
+    def test_a1_the_guess_is_shown_and_one_key_takes_it(self):
+        os.environ["ALREADY_STEPS"] = "1"
+        self.addCleanup(os.environ.pop, "ALREADY_STEPS")
+        self.terminal = t = Terminal(self.machine, self.state, show=True)
+        t.until("133;B;1\x07", 30)
+        t.run("cd /root; PS1=${PS1//'\\u@\\h:\\w\\$ '/shop% }; n=0")
+        t.run(SLOW.replace("\n", "\x16\n"))
+        t.run("echo edit"); t.run("build", think=3); t.run("echo edit")
+        t.until("built 2")  # and nothing was typed
+        t.read_quiet(0.3)
+        self.assertRegex(t.lines()[-1], r"^shop% build  \u2713 [\d.]+ s  built 2$")
+        self.assertEqual(t.display.cursor.x, len("shop% "))
+        t.type("bu"); t.read_quiet(0.3)
+        self.assertRegex(t.lines()[-1], r"^shop% build  \u2713 [\d.]+ s  built 2$")
+        t.type("x"); t.read_quiet(0.3)
+        self.assertEqual(t.lines()[-1], "shop% bux")
+        t.type("\x7f"); t.read_quiet(0.3)
+        t.type("\x15"); t.read_quiet(0.3)
+        self.assertEqual(t.lines()[-1], "shop%")
+        t.type("build\r"); t.until("133;C;"); t.until("built 2"); t.until("133;B;")
+        t.run("echo edit"); t.until("built 3"); t.read_quiet(0.3)
+        t.type("\x1b[C"); t.read_quiet(0.3); t.type("\r")
+        waited = t.until("built 3"); t.until("133;B;"); t.read_quiet(0.3)
+        print(f"\ntaken with the arrow, Enter to result: {waited * 1000:.0f} ms")
+        self.assertLess(waited, 0.5)
+        self.assertEqual(t.count("switch"), 2, t.events())
+        self.assertEqual(t.lines()[-4:-1], ["edit", "shop% build", "built 3"])
+        self.assertEqual(t.say("$n"), "3")
+
+    def test_a2_the_first_prompt_ever_knows_the_shells_memory(self):
+        vx("machine", "fs", "write", self.machine, "/root/slow.py", give=b"import time; time.sleep(1.5); print('was', 'slow')")
+        vx("machine", "fs", "write", self.machine, "/root/.bash_history",
+           give=b"cd /root\npython3 /root/slow.py\ncd /root\n")
+        self.terminal = t = Terminal(self.machine, self.state, show=True)
+        t.until("133;B;1\x07", 30)
+        t.until("was slow"); t.read_quiet(0.3)
+        t.type("\x1b[C"); t.read_quiet(0.3); t.type("\r"); t.until("133;C;"); t.until("was slow"); t.until("133;B;"); t.until("\x07")
+        self.assertEqual(t.count("switch"), 1, t.events())
+        # What was learned is there for the next session, and for nobody else.
+        kept = f"{self.state}/already/{self.machine}.history"
+        self.assertIn("ahead", open(kept).read())
+        self.assertEqual(os.stat(kept).st_mode & 0o777, 0o600)
+
+    def test_a3_its_name_on_the_network_goes_along(self):
+        other = identity("mch", vx("machine", "create", identity("dsk", vx("disk", "copy", DISK)), "--name", "other", "--net",
+                                   f"eth0={self.network}", "--", "sleep", "infinity"))
+        t = self.open()
+        t.ran_ahead(2.5)
+        before = vx("machine", "exec", other, "--", "getent", "hosts", "shop", check=False).split()[:1]
+        t.type("build\r"); t.until("built 2"); t.until("133;B;"); t.until("\x07")
+        address = t.say('"$(hostname -I | cut -d\" \" -f1)"')
+        end = time.monotonic() + 15
+        while (found := vx("machine", "exec", other, "--", "getent", "ahosts", "shop", check=False)) and time.monotonic() < end:
+            if {line.split()[0] for line in found.splitlines()} == {address}:
+                break
+            t.read(0.5)
+        print(f"\nshop was {before}, is {found.split()[:1]}; the machine has {address}")
+        self.assertEqual({line.split()[0] for line in found.splitlines()}, {address})
 
     def test_2_a_wrong_guess_leaves_no_trace(self):
         t = self.open()
@@ -250,10 +315,18 @@ class Test(unittest.TestCase):
         t.type("build\r"); t.until("built 2"); t.until("133;B;"); t.until("\x07")
         self.assertEqual(t.count("switch"), 1, t.events())
         secret = t.secret
+        t.run("echo edit"); t.ran_ahead(0.5)
+        left = self.machines(); self.assertGreater(len(left), 2, left)  # what the killed one leaves
         os.kill(t.pid, signal.SIGKILL); os.waitpid(t.pid, 0)
         self.terminal = t = Terminal(self.machine, self.state)
         t.until("built 2"); t.until("133;B;"); t.until("\x07")  # the screen is drawn again
         self.assertEqual(t.say("$secret $n"), f"{secret} 2")
+        t.happens("cleared", 1)
+        for _ in range(100):
+            if set(self.machines()) == {self.machine, self.now()}:
+                break
+            t.read(0.1)
+        self.assertEqual(set(self.machines()), {self.machine, self.now()})
         # And it guesses again.
         t.run("echo edit"); t.run("build", think=3); t.run("echo edit")
         t.ran_ahead(2.5)

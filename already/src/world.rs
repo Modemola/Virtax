@@ -12,6 +12,10 @@ use virtax::{
 
 pub type Failed = Box<dyn Error + Send + Sync>;
 
+/// The label of every machine made here: `copy`, or `session` once a session went on in it.
+const LABEL: &str = "already";
+/// The label that says in which machine the session began.
+const SESSION: &str = "already-session";
 const SHELL: &str = "already-shell";
 const AGENT: &str = "already-agent";
 const HOOKS: &[u8] = include_bytes!("../../shell/bash.sh");
@@ -90,7 +94,7 @@ impl World {
         client: &Client,
         machine: Machine,
         size: Terminal,
-        agent: &std::path::Path,
+        agent: &[u8],
         heard: &mpsc::Sender<Heard>,
     ) -> Result<(Self, bool), Failed> {
         let handle = client.machine(&machine.id);
@@ -98,8 +102,7 @@ impl World {
         let shell_runs = runs(client, &machine.id, SHELL).await?;
         let agent_runs = runs(client, &machine.id, AGENT).await?;
         if !agent_runs {
-            let program =
-                std::fs::read(agent).map_err(|e| format!("cannot read the agent {}: {e}", agent.display()))?;
+            let program = agent.to_vec();
             handle.fs().mkdir("/.already", Some(0o755)).await?;
             for (path, bytes, mode) in [
                 ("/.already/agent", program, 0o755),
@@ -209,6 +212,7 @@ impl World {
         client: &Client,
         id: WorldId,
         name: String,
+        began: String,
         heard: &mpsc::Sender<Heard>,
     ) -> impl Future<Output = Result<Self, Failed>> + Send + 'static {
         let (client, source, heard) = (client.clone(), self.machine.clone(), heard.clone());
@@ -229,7 +233,8 @@ impl World {
                     .machines()
                     .create_from_point(&point, &disk.id)
                     .name(&name)
-                    .label("already", "copy");
+                    .label(LABEL, "copy")
+                    .label(SESSION, &began);
                 for net in source.shape.nets() {
                     create = create.net(Net::new(net.name.clone(), net.network.clone()).egress(Egress::Nothing));
                 }
@@ -267,17 +272,59 @@ impl World {
         }
     }
 
-    /// Lets it reach what the machine it replaces could.
-    pub fn open(&self, client: &Client, like: &Machine) -> impl Future<Output = Result<(), Failed>> + Send + 'static {
+    /// Has it take the place of another: it reaches what that one could, is found by its names, and is told apart from
+    /// the copies that may be cleared away.
+    pub fn open(
+        &self,
+        client: &Client,
+        like: &Machine,
+        began: &str,
+    ) -> impl Future<Output = Result<(), Failed>> + Send + 'static {
         let handle = client.machine(&self.machine.id);
         let nets: Vec<Net> = like.shape.nets().cloned().collect();
+        let mut labels = like.labels.clone();
+        labels.insert(LABEL.to_owned(), "session".to_owned());
+        labels.insert(SESSION.to_owned(), began.to_owned());
         async move {
-            for net in nets {
-                handle.egress(&net.name, net.egress).await?;
+            // What the person waits for goes first.
+            for net in &nets {
+                handle.egress(&net.name, net.egress.clone()).await?;
+            }
+            handle.update().labels(labels).await?;
+            for net in nets.into_iter().filter(|net| !net.names.is_empty()) {
+                handle.names(&net.name, net.names).await?;
             }
             Ok(())
         }
     }
+}
+
+/// Copies, with their points, that a program which was killed left behind in this session. To be asked for once the session is
+/// taken up, when no other program works in it, and before any copy is made.
+pub async fn left(client: &Client, began: &str) -> Result<Vec<(MachineId, Option<PointId>)>, virtax::Error> {
+    let machines = client
+        .machines()
+        .list()
+        .label(LABEL, "copy")
+        .label(SESSION, began)
+        .await?;
+    let points = client.points().list().await?;
+    let point = |name: &str| {
+        points
+            .iter()
+            .find(|point| point.name == name)
+            .map(|point| point.id.clone())
+    };
+    Ok(machines
+        .into_iter()
+        .map(|machine| (machine.id, point(&machine.name)))
+        .collect())
+}
+
+/// Where the session that began in this machine goes on, by the cluster's word: for one taken up from another computer.
+pub async fn gone_on(client: &Client, began: &str) -> Result<Option<MachineId>, virtax::Error> {
+    let list = client.machines().list().label(LABEL, "session").label(SESSION, began);
+    Ok(list.await?.into_iter().max_by_key(|it| it.made).map(|it| it.id))
 }
 
 /// Ends a machine and removes it with its boot disk, and the point it came from.

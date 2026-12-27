@@ -11,6 +11,7 @@ __already_prompt() {
     local status=$?
     printf '\e]133;D;%s\a' "$status"
     __already_n=$((__already_n + 1))
+    [ $__already_n != 1 ] || __already_past
     case $PS1 in
     *']133;B;'*) ;;
     *) PS1=$PS1'\[\e]133;B;${__already_n}\a\]' ;;
@@ -22,6 +23,14 @@ if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then
 else
     PROMPT_COMMAND=${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}__already_prompt
 fi
+# At the first prompt, once: what the shell remembers of earlier sessions, so that guessing need not begin at nothing.
+__already_past() {
+    local past
+    past=$(fc -ln -500 2>/dev/null) || return 0
+    past=${past//[$'\a\e']/}
+    [ ${#past} -le 15000 ] || past=${past: -15000}
+    [ -z "$past" ] || printf '\e]7770;%s\a' "$past"
+}
 # After a whole command is read, before it runs.
 PS0='\e]133;C;${__already_n}\a'"$PS0"
 

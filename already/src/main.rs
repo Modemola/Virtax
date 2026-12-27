@@ -15,20 +15,27 @@ Opens a terminal in MACHINE, a running virtax machine with bash. VIRTAX_API and 
 After a switch the session goes on in a copy; MACHINE itself is stopped and kept, never removed. Give MACHINE again to
 come back to the session, wherever it is by then.
 
-  --agent PATH  the already-agent program (beside this program, unless given)
-  --log PATH    write what happens there, one JSON object a line";
+  --agent PATH  the already-agent program (the one built into this program or beside it, unless given)
+  --log PATH    write what happens there, one JSON object a line
+
+The guess is shown in grey behind the cursor, with how it went. The right arrow takes it, Enter runs it.
+
+ALREADY_STEPS=N  how many commands ahead are run, each in a machine of its own (3)
+ALREADY_HIDE=1   do not show the guess
+ALREADY_NEVER=1  do not guess";
+
+/// The agent, when this program was built with ALREADY_AGENT saying where it is; else nothing.
+const AGENT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/agent"));
 
 pub struct Options {
     pub machine: String,
-    pub agent: PathBuf,
+    pub agent: Vec<u8>,
     pub log: Option<PathBuf>,
 }
 
 fn options() -> Result<Options, String> {
     let mut machine = None;
-    let mut agent = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name("already-agent");
+    let mut agent = None;
     let mut log = None;
     let mut words = std::env::args().skip(1);
     while let Some(word) = words.next() {
@@ -39,17 +46,26 @@ fn options() -> Result<Options, String> {
                 .ok_or_else(|| format!("{word} needs a path"))
         };
         match word.as_str() {
-            "--agent" => agent = value()?,
+            "--agent" => agent = Some(value()?),
+            "--version" => {
+                println!("already {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
             "--log" => log = Some(value()?),
             _ if word.starts_with('-') || machine.is_some() => return Err(USAGE.to_owned()),
             _ => machine = Some(word),
         }
     }
-    Ok(Options {
-        machine: machine.ok_or(USAGE)?,
-        agent,
-        log,
-    })
+    let machine = machine.ok_or(USAGE)?;
+    let agent = match agent {
+        None if !AGENT.is_empty() => AGENT.to_vec(),
+        path => {
+            let beside = || std::env::current_exe().map(|it| it.with_file_name("already-agent"));
+            let path = path.map_or_else(beside, Ok).map_err(|e| e.to_string())?;
+            std::fs::read(&path).map_err(|e| format!("cannot read the agent {}: {e}", path.display()))?
+        }
+    };
+    Ok(Options { machine, agent, log })
 }
 
 #[tokio::main]
