@@ -111,6 +111,13 @@ struct Guess {
     ended: Option<u64>,
     /// The prompt it rests at once its command has ended: it can be copied there.
     rests: Option<u64>,
+    /// How the command ended, and that it kept to itself until then.
+    status: i32,
+    kept: bool,
+    /// The last line it wrote, to be shown before Enter.
+    last: String,
+    /// How often it was asked whether it kept to itself, and has not answered.
+    asks: u32,
 }
 
 /// An Enter that waits for its answers.
@@ -164,17 +171,32 @@ pub struct Brain {
     given: u64,
     /// The original was copied since its last command: it is slower for a while.
     slowed: bool,
+    silent: bool,
+    learned: bool,
+    /// What was typed at this prompt, and what the shell showed since it. While both are the same the cursor stands
+    /// behind them, at the end of the line, and a guess can be shown there.
+    typed: Vec<u8>,
+    echo: Vec<u8>,
+    /// The guess as it is shown now.
+    hint: Option<String>,
     do_: Vec<Action>,
 }
 
 impl Brain {
-    /// Guesses at most so many commands ahead, and at least one.
+    /// Guesses at most so many commands ahead, and at least one; shows what it guessed, unless silent.
     #[must_use]
-    pub fn guessing(steps: usize) -> Self {
+    pub fn guessing(steps: usize, history: History, silent: bool) -> Self {
         Self {
             steps,
+            history,
+            silent,
             ..Self::default()
         }
+    }
+
+    /// What is known of the commands given, if there is more of it than at the last call.
+    pub fn learned(&mut self) -> Option<String> {
+        std::mem::take(&mut self.learned).then(|| self.history.write())
     }
 
     /// What time it is, in milliseconds since any moment. To be said before [`Brain::on`].
@@ -214,7 +236,57 @@ impl Brain {
                 }
             }
         }
+        let hint = self.hint();
+        if hint != self.hint {
+            self.wipe();
+            if let Some(hint) = hint {
+                // From the cursor to the edge at most, dim, and the cursor back where it was.
+                let shown = format!("\x1b7\x1b[?7l\x1b[2m{hint}\x1b[0m\x1b[?7h\x1b8");
+                self.do_.push(Action::Show(shown.into_bytes()));
+                self.hint = Some(hint);
+            }
+        }
         std::mem::take(&mut self.do_)
+    }
+
+    /// Takes the guess off the screen: it is all there is behind the cursor.
+    fn wipe(&mut self) {
+        if self.hint.take().is_some() {
+            self.do_.push(Action::Show(b"\x1b[K".to_vec()));
+        }
+    }
+
+    fn show(&mut self, bytes: Vec<u8>) {
+        self.wipe();
+        if self.fresh && self.enter.is_none() {
+            self.echo.extend(&bytes);
+        }
+        self.do_.push(Action::Show(bytes));
+    }
+
+    /// What is still to be typed of the guess, when it runs and what was typed so far is its beginning.
+    fn rest(&self) -> Option<&str> {
+        let guess = self.chain.front()?;
+        let there = self.fresh && self.enter.is_none() && guess.prompt == self.prompt && self.typed == self.echo;
+        let rest = guess.line.as_bytes().strip_prefix(self.typed.as_slice())?;
+        (there && guess.stage == Stage::Running).then(|| std::str::from_utf8(rest).ok())?
+    }
+
+    /// The guess as it is to be shown behind the cursor: the rest of the line and how it went.
+    fn hint(&self) -> Option<String> {
+        if self.silent {
+            return None;
+        }
+        let (rest, guess) = (self.rest()?, self.chain.front()?);
+        let Some(ended) = guess.ended.filter(|_| guess.kept) else {
+            return Some(format!("{rest}  \u{2026}"));
+        };
+        let how = match guess.status {
+            0 => "\u{2713}".to_owned(),
+            status => format!("\u{2717} {status}"),
+        };
+        let took = ended.saturating_sub(guess.began) as f64 / 1000.0;
+        Some(format!("{rest}  {how} {took:.1} s  {}", guess.last))
     }
 
     /// Where in the chain a copy is.
@@ -231,6 +303,13 @@ impl Brain {
         if let Some(enter) = &mut self.enter {
             enter.queued.extend_from_slice(bytes);
             return;
+        }
+        // The right arrow has nowhere to go at the end of a line: it takes what is shown there.
+        if self.hint.is_some()
+            && [b"\x1b[C", b"\x1bOC"].iter().any(|key| *key == bytes)
+            && let Some(rest) = self.rest().map(str::to_owned)
+        {
+            return self.typed(rest.as_bytes());
         }
         for (at, byte) in bytes.iter().enumerate() {
             if *byte == b'\r' && self.fresh && !self.pasting {
@@ -261,6 +340,9 @@ impl Brain {
             }
         }
         if !bytes.is_empty() {
+            if self.fresh {
+                self.typed.extend(bytes);
+            }
             self.do_.push(Action::Type(bytes.to_vec()));
         }
     }
@@ -274,10 +356,14 @@ impl Brain {
                 return;
             }
             match piece {
-                Piece::Bytes(bytes) => self.do_.push(Action::Show(bytes)),
+                Piece::Bytes(bytes) => self.show(bytes),
+                Piece::Mark(Mark::Past(said)) => self.history.past(&said),
                 Piece::Mark(Mark::Prompt(prompt)) if prompt != self.prompt => {
                     self.prompt = prompt;
                     self.fresh = true;
+                    self.learned = true;
+                    self.typed.clear();
+                    self.echo.clear();
                     self.asked = self.now;
                     if let Some((began, ahead)) = self.ran.take() {
                         let took = self.now.saturating_sub(began);
@@ -335,11 +421,32 @@ impl Brain {
             self.pass(Why::Changed);
         } else if let Some(enter) = &mut self.enter {
             enter.same = true;
-            self.do_.push(Action::AskCopy(id));
+            self.ask(id);
         }
     }
 
     fn copy_kept(&mut self, id: CopyId, kept: bool) {
+        let Some(guess) = self.chain.iter_mut().find(|guess| guess.id == id) else {
+            return;
+        };
+        guess.asks = guess.asks.saturating_sub(1);
+        // It was asked when its command ended, and may have been again at an Enter: that answer is the one that counts.
+        if guess.asks > 0 {
+            return;
+        }
+        if !kept {
+            let line = guess.line.clone();
+            self.history.reaches(&line);
+        }
+        if self.enter.is_none() {
+            if kept {
+                guess.kept = guess.ended.is_some();
+                self.extend();
+            } else {
+                self.discard(id, Why::Outside);
+            }
+            return;
+        }
         if !self.is_first(id) || !self.enter.as_ref().is_some_and(|enter| enter.same) {
             return;
         }
@@ -367,6 +474,13 @@ impl Brain {
         self.shown(guess.pieces);
         self.extend();
         self.typed(&enter.queued);
+    }
+
+    fn ask(&mut self, id: CopyId) {
+        if let Some(guess) = self.chain.iter_mut().find(|guess| guess.id == id) {
+            guess.asks += 1;
+            self.do_.push(Action::AskCopy(id));
+        }
     }
 
     /// The command runs in the original, as if there were no Already.
@@ -415,6 +529,7 @@ impl Brain {
             Some(Guess {
                 id,
                 rests: Some(prompt),
+                kept: true,
                 ..
             }) => (*id, *prompt),
             _ => return,
@@ -440,6 +555,10 @@ impl Brain {
             began: 0,
             ended: None,
             rests: None,
+            status: 0,
+            last: String::new(),
+            kept: false,
+            asks: 0,
         });
         self.do_.push(Action::Fork { copy: self.copies, of });
     }
@@ -460,7 +579,7 @@ impl Brain {
         let Some(guess) = self.chain.iter_mut().find(|guess| guess.id == id) else {
             return;
         };
-        let mut failed = false;
+        let (mut failed, was) = (false, guess.ended);
         for piece in guess.marks.read(bytes) {
             match (guess.stage, piece) {
                 (Stage::Checking, Piece::Mark(Mark::Line(prompt, line))) => {
@@ -476,8 +595,11 @@ impl Brain {
                     if let Piece::Bytes(bytes) = &piece {
                         guess.bytes += bytes.len();
                     }
-                    if piece == Piece::Mark(Mark::End) && guess.ended.is_none() {
-                        guess.ended = Some(self.now);
+                    if let Piece::Mark(Mark::End(status)) = piece
+                        && guess.ended.is_none()
+                    {
+                        (guess.ended, guess.status) = (Some(self.now), status);
+                        guess.last = last_line(&guess.pieces);
                     }
                     if let Piece::Mark(Mark::Prompt(prompt)) = piece
                         && guess.ended.is_some()
@@ -490,15 +612,67 @@ impl Brain {
                 _ => {}
             }
         }
-        let (much, rests) = (guess.bytes > KEPT_MOST, guess.rests.is_some());
+        let (much, ended) = (guess.bytes > KEPT_MOST, was.is_none() && guess.ended.is_some());
         if failed {
             self.discard(id, Why::Failed);
         } else if much {
             self.discard(id, Why::TooMuch);
-        } else if rests {
+        } else {
+            if ended {
+                self.ask(id);
+            }
             self.extend();
         }
     }
+}
+
+/// The last line a command wrote that is not empty, as plain text: nothing in it can move a cursor.
+fn last_line(pieces: &[Piece]) -> String {
+    let mut wrote = Vec::new();
+    for piece in pieces {
+        match piece {
+            Piece::Bytes(bytes) => wrote.extend_from_slice(bytes),
+            // What came before was the line itself.
+            Piece::Mark(Mark::Start(_)) => wrote.clear(),
+            Piece::Mark(Mark::End(_)) => break,
+            Piece::Mark(_) => {}
+        }
+    }
+    let wrote = String::from_utf8_lossy(&wrote);
+    wrote
+        .rsplit(['\n', '\r'])
+        .map(plain)
+        .map(|line| line.trim().to_owned())
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+}
+
+/// Without control characters and the sequences they begin.
+fn plain(text: &str) -> String {
+    let mut out = String::new();
+    let mut all = text.chars();
+    while let Some(it) = all.next() {
+        match it {
+            '\x1b' => match all.next() {
+                Some('[') => {
+                    all.by_ref().find(|it| ('@'..='~').contains(it));
+                }
+                // A title or a link: until its end, which is a bell or an escape and a backslash.
+                Some(']') => {
+                    let end = all.by_ref().find(|it| matches!(it, '\x07' | '\x1b'));
+                    if end == Some('\x1b') {
+                        all.next();
+                    }
+                }
+                _ => {}
+            },
+            '\t' => out.push(' '),
+            it if it.is_control()
+                || matches!(it, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') => {}
+            it => out.push(it),
+        }
+    }
+    out
 }
 
 #[cfg(test)]

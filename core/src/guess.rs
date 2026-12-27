@@ -5,13 +5,19 @@
 //! host. So it is learned how long each command takes in a copy and otherwise, and how long the person takes to give it,
 //! and a copy is made only for what should then come sooner.
 
+use std::collections::HashMap;
+
 #[derive(Default)]
 pub struct History {
     lines: Vec<Given>,
+    /// Lines that need the network, which a copy has not, and how many commands long they are not tried again.
+    reaching: HashMap<String, usize>,
 }
 
 struct Given {
     line: String,
+    /// Begun with a space, which asks a shell to forget it. It is never written down.
+    secret: bool,
     /// From the prompt to its Enter, in milliseconds, when known.
     pause: Option<u64>,
     ran: Option<Ran>,
@@ -39,23 +45,88 @@ impl History {
     const KEPT: usize = 2000;
     /// Winning less than this is not worth a copy.
     const WORTH: f64 = 300.0;
+    /// After so many commands one that needed the network is tried again.
+    const TRIED_AGAIN: usize = 50;
     /// How many of the last times count for how often a guess is right.
     const TIMES: usize = 4;
 
     /// A line was given.
     pub fn add(&mut self, line: &str, pause: Option<u64>) {
+        let secret = line.starts_with(' ');
         let line = line.trim();
         if line.is_empty() {
             return;
         }
+        self.reaching.retain(|_, left| {
+            *left -= 1;
+            *left > 0
+        });
         if self.lines.len() == Self::KEPT {
             self.lines.remove(0);
         }
         self.lines.push(Given {
             line: line.to_owned(),
+            secret,
             pause,
             ran: None,
         });
+    }
+
+    /// A copy found that this line needs the network.
+    pub fn reaches(&mut self, line: &str) {
+        self.reaching.insert(line.to_owned(), Self::TRIED_AGAIN);
+    }
+
+    /// Takes what the shell remembers, when nothing better is known.
+    pub fn past(&mut self, said: &str) {
+        if self.lines.is_empty() {
+            for line in said.replace('\r', "").split("\n\t") {
+                self.add(line.strip_prefix(' ').unwrap_or(line), None);
+            }
+        }
+    }
+
+    /// All of it, to be kept for the next session: a line for each command.
+    #[must_use]
+    pub fn write(&self) -> String {
+        let mut out = String::new();
+        for given in self
+            .lines
+            .iter()
+            .filter(|it| !it.secret && !it.line.contains(['\n', '\r']))
+        {
+            let pause = given.pause.map_or("-".to_owned(), |it| it.to_string());
+            let (how, took) = match given.ran {
+                None => ("-", 0),
+                Some(Ran::Plainly(it)) => ("plainly", it),
+                Some(Ran::Ahead(it)) => ("ahead", it),
+                Some(Ran::Slowed(it)) => ("slowed", it),
+            };
+            out += &format!("{pause} {how} {took} {}\n", given.line);
+        }
+        out
+    }
+
+    /// What [`History::write`] gave. A line that cannot be read is left out.
+    #[must_use]
+    pub fn read(said: &str) -> Self {
+        let mut history = Self::default();
+        for line in said.lines() {
+            let mut words = line.splitn(4, ' ');
+            let (Some(pause), Some(how), Some(Ok(took)), Some(line)) =
+                (words.next(), words.next(), words.next().map(str::parse), words.next())
+            else {
+                continue;
+            };
+            history.add(line, pause.parse().ok());
+            match how {
+                "plainly" => history.ran(Ran::Plainly(took)),
+                "ahead" => history.ran(Ran::Ahead(took)),
+                "slowed" => history.ran(Ran::Slowed(took)),
+                _ => {}
+            }
+        }
+        history
     }
 
     /// How the line given last ran.
@@ -88,7 +159,7 @@ impl History {
         for step in 0..steps {
             let (given, right) = self.follows(&path)?;
             odds *= right;
-            if odds < 0.5 || !fit(&given.line) {
+            if odds < 0.5 || !fit(&given.line) || self.reaching.contains_key(&given.line) {
                 return None;
             }
             let until = pauses(given, step == 0 && ahead.is_empty());
@@ -103,10 +174,14 @@ impl History {
 
     /// Whether a line should come sooner for being run ahead, when its Enter comes in so many milliseconds.
     fn wins(&self, line: &str, until: Option<u64>) -> bool {
+        if waits(line) {
+            return false;
+        }
         let (plainly, ahead) = self.takes(line);
         let slower = self.slower();
         let Some(plainly) = plainly.or(ahead.map(|it| it / slower)) else {
-            return true;
+            // Never timed: worth finding out, but for what is known to be quick.
+            return !quick(line);
         };
         let ahead = ahead.unwrap_or(plainly * slower);
         // It takes no longer plainly than it did in a copy; if that says so, it has become quicker since.
@@ -172,6 +247,35 @@ impl History {
         let right = times.iter().filter(|it| self.lines[**it].line == next.line).count();
         Some((next, right as f64 / times.len() as f64))
     }
+}
+
+/// Whether a line opens something that waits for its person, however long it took them: run ahead, it wins nothing.
+fn waits(line: &str) -> bool {
+    const WAITS: &[&str] = &[
+        "emacs", "htop", "less", "man", "more", "mysql", "nano", "nvim", "psql", "screen", "sleep", "ssh", "sudoedit",
+        "tig", "tmux", "top", "vi", "view", "vim", "watch",
+    ];
+    let words: Vec<&str> = line.split_whitespace().collect();
+    match words.as_slice() {
+        ["sudo", first, ..] | [first, ..] if WAITS.contains(first) => true,
+        // Without a program to run they ask for one.
+        [first] => ["bash", "irb", "node", "python", "python3", "sh", "su", "zsh"].contains(first),
+        _ => false,
+    }
+}
+
+/// Whether a command nothing is known of is most likely quick.
+fn quick(line: &str) -> bool {
+    const QUICK: &[&str] = &[
+        "alias", "cat", "cd", "chmod", "clear", "cp", "date", "echo", "env", "export", "file", "fg", "head", "help",
+        "history", "jobs", "kill", "l", "la", "ll", "ln", "ls", "mkdir", "mv", "popd", "printf", "ps", "pushd", "pwd",
+        "rm", "rmdir", "set", "source", "stat", "tail", "touch", "type", "unset", "which", "whoami",
+    ];
+    let mut words = line.split_whitespace();
+    let first = words.next().unwrap_or_default();
+    // Two commands in a line may be anything.
+    !line.contains([';', '&', '|'])
+        && (QUICK.contains(&first) || first.contains('=') || (first == "git" && words.next() != Some("clone")))
 }
 
 /// Whether a line can be typed ahead: plain text, and not one that ends the session.
@@ -305,5 +409,68 @@ mod tests {
         assert_eq!(history.next(&["a"], 2, 100), Some("b"));
         // The person has thought for 8 s already: 1 + 1 s are left, too few.
         assert_eq!(history.next(&["a"], 1, 8000), None);
+    }
+
+    #[test]
+    fn what_was_learned_is_kept_but_not_what_was_to_be_forgotten() {
+        let mut history = History::default();
+        for (line, pause, ran) in [
+            ("make  all", Some(900), Some(Ran::Plainly(4000))),
+            (" export KEY=secret", Some(5), Some(Ran::Plainly(1))),
+            ("make test", None, Some(Ran::Ahead(7000))),
+            ("ls", Some(1), None),
+        ] {
+            history.add(line, pause);
+            if let Some(ran) = ran {
+                history.ran(ran);
+            }
+        }
+        let written = history.write();
+        assert_eq!(
+            written,
+            "900 plainly 4000 make  all\n- ahead 7000 make test\n1 - 0 ls\n"
+        );
+        assert_eq!(History::read(&written).write(), written);
+        assert_eq!(
+            History::read("nonsense\n5 plainly x y\n1 - 0 ls\n").write(),
+            "1 - 0 ls\n"
+        );
+    }
+
+    #[test]
+    fn the_shells_memory_serves_a_first_session() {
+        let mut history = History::default();
+        history.past("\t vim a.c\r\n\t make\r\n\t cat <<X\r\nmore\r\n\t vim a.c\r\n\t make\r\n\t vim a.c");
+        assert_eq!(history.next(&[], 1, 0), Some("make"));
+        // Once something is known, it is not overwritten.
+        history.past("\t vim a.c\n\t other\n\t vim a.c");
+        assert_eq!(history.next(&[], 1, 0), Some("make"));
+    }
+
+    #[test]
+    fn neither_the_quick_nor_what_needs_the_network_is_tried() {
+        let mut history = History::default();
+        history.past("\t a\n\t ls -l\n\t a\n\t ls -l\n\t b\n\t npm install\n\t a");
+        assert_eq!(history.next(&[], 1, 0), None);
+        history.add("b", None);
+        assert_eq!(history.next(&[], 1, 0), Some("npm install"));
+        history.reaches("npm install");
+        assert_eq!(history.next(&[], 1, 0), None);
+        for _ in 0..History::TRIED_AGAIN {
+            history.add("b", None);
+        }
+        assert!(history.reaching.is_empty());
+    }
+
+    #[test]
+    fn an_editor_is_not_opened_ahead_however_long_it_was_open() {
+        let mut history = History::default();
+        for line in ["make", "vim a.c", "make", "vim a.c", "make"] {
+            history.add(line, Some(5000));
+            history.ran(Ran::Plainly(20_000));
+        }
+        assert_eq!(history.next(&[], 1, 0), None);
+        history.add("vim a.c", Some(5000));
+        assert_eq!(history.next(&[], 1, 0), Some("make"));
     }
 }

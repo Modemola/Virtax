@@ -1,7 +1,7 @@
 name: already
 on:
   push:
-    paths: [core/**, demo/**, agent/**, already/**, shell/**, tests/**, Cargo.*, .github/workflows/already.yml]
+    paths: [core/**, measure/**, demo/**, agent/**, already/**, shell/**, tests/**, Cargo.*, .github/workflows/already.yml]
 permissions:
   contents: read
 jobs:
@@ -19,11 +19,12 @@ jobs:
   whole:
     strategy:
       fail-fast: false
-      matrix: { part: [scenarios, chain, moment, slowdown, demo, demo-2, demo-3] }
+      matrix: { part: [shown, scenarios, chain, moment, slowdown, demo, demo-2, demo-3, try, session-test, session-compile, session-data, session-look] }
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       VIRTAX_VERSION: "0.1.22"
+      PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -39,7 +40,8 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           VIRTAX_API_KEY=$(cat .virtax-state/api-key); echo "::add-mask::$VIRTAX_API_KEY"; export VIRTAX_API_KEY
           export VIRTAX_API=$(cat .virtax-state/at)
-          DISK=$(vx disk from-image docker.io/library/python:3.12-slim --name python | grep -oE 'dsk_[0-9a-f]+' | head -1); export DISK
+          case ${{ matrix.part }} in session-*) image=python:3.12 ;; *) image=python:3.12-slim ;; esac
+          DISK=$(vx disk from-image docker.io/library/$image --name python | grep -oE 'dsk_[0-9a-f]+' | head -1); export DISK
           vx disk wait "$DISK"
           export ALREADY=$PWD/target/release/already AGENT=$PWD/target/x86_64-unknown-linux-musl/release/already-agent
           case ${{ matrix.part }} in
@@ -47,6 +49,9 @@ jobs:
             python3 tests/e2e_test.py -k test_c3 -k test_c4 > two.txt 2>&1 & two=$!
             wait $one || bad=1; wait $two || bad=1; cat one.txt two.txt; exit ${bad:-0} ;;
           moment) python3 tests/e2e_test.py -k test_8; exit ;;
+          session-*) python3 measure/sessions.py ${PART#session-}; exit ;;
+          shown) python3 tests/e2e_test.py -k test_a > one.txt 2>&1; bad=$?; cat one.txt; exit $bad ;;
+          try) python3 tests/try_test.py; exit ;;
           slowdown) python3 tests/e2e_test.py -k test_9; exit ;;
           demo*) python3 demo/record.py plain one already || exit 1
             echo "RECORDING $(tar cz -C demo already.cast plain.cast | base64 -w0)"; exit ;;

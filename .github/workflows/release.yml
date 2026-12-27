@@ -1,0 +1,21 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y -q musl-tools > /dev/null
+      - run: rustup target add x86_64-unknown-linux-musl
+      - run: |
+          to=target/x86_64-unknown-linux-musl/release
+          cargo build --release --target x86_64-unknown-linux-musl -p already-agent
+          ALREADY_AGENT=$PWD/$to/already-agent cargo build --release --target x86_64-unknown-linux-musl -p already
+          cd $to && ./already --version && ldd ./already 2>&1 | grep -q "statically linked" && sha256sum already > already.sha256
+      - run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes target/x86_64-unknown-linux-musl/release/already target/x86_64-unknown-linux-musl/release/already.sha256
+        env: { GH_TOKEN: "${{ github.token }}" }

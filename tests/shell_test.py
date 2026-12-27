@@ -84,6 +84,15 @@ class Test(unittest.TestCase):
         shell = self.shell()
         shell.type(b"false\r"); shell.until(b"133;C;1\x07"); shell.until(b"133;D;1\x07"); shell.until(b"133;B;2\x07")
 
+    def test_what_the_shell_remembers_is_said_once(self):
+        home = tempfile.mkdtemp()
+        open(f"{home}/.bash_history", "w").write("make\nsay '\x07 \x1b[31m'\nmake test\n")
+        shell = Shell(home); self.addCleanup(shell.close)
+        past = re.findall(rb"\x1b\]7770;([^\x07]*)\x07", shell.wrote)
+        self.assertEqual(past, [b"\t make\r\n\t say ' [31m'\r\n\t make test"])
+        shell.type(b"\r"); shell.until(b"133;B;2\x07")
+        self.assertEqual(shell.wrote.count(b"]7770;"), 1)
+
     def test_the_line_is_said_as_edited(self):
         shell = self.shell(extra="history -s 'echo from history'")
         for keys, line in [(b"echo ab\x7fc", "echo ac"), (b"\x15\x1b[A", "echo from history"),

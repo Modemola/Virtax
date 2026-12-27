@@ -7,10 +7,12 @@ pub enum Mark {
     Prompt(u64),
     /// The command given at the prompt of this number starts.
     Start(u64),
-    /// The last command ended.
-    End,
+    /// The last command ended, with this status.
+    End(i32),
     /// The answer to [`ASK`]: the prompt's number and the line as it stands.
     Line(u64, String),
+    /// What the shell remembers of earlier sessions, oldest first: each command after a line's end and a tab.
+    Past(String),
 }
 
 /// The keys that have the shell say the line being edited. The first does nothing but end a history search, in which
@@ -18,6 +20,8 @@ pub enum Mark {
 pub const ASK: &[u8] = b"\x1b[7773~\x1b[7771~";
 /// The key that has the shell empty the line being edited.
 pub const CLEAR: &[u8] = b"\x1b[7772~";
+
+const OURS: [&[u8]; 3] = [b"\x1b]133;", b"\x1b]7771;", b"\x1b]7770;"];
 
 /// The longest mark looked for; what is longer is not one of ours.
 const LONGEST: usize = 64 * 1024;
@@ -29,7 +33,7 @@ pub enum Piece {
 }
 
 /// Finds marks. Other sequences pass through untouched, and so do the prompt's marks' bytes (terminals know them); only
-/// an answer to [`ASK`] is taken out.
+/// what the shell says to Already alone is taken out.
 #[derive(Default)]
 pub struct Marks {
     held: Vec<u8>,
@@ -51,8 +55,8 @@ impl Marks {
             plain.extend_from_slice(&rest[..escape]);
             at += escape;
             let rest = &held[at..];
-            if !(rest.starts_with(b"\x1b]133;") || rest.starts_with(b"\x1b]7771;")) {
-                if b"\x1b]133;".starts_with(rest) || b"\x1b]7771;".starts_with(rest) {
+            if !OURS.iter().any(|ours| rest.starts_with(ours)) {
+                if OURS.iter().any(|ours| ours.starts_with(rest)) {
                     // It may yet become a mark.
                     self.held = rest.to_vec();
                     break;
@@ -71,7 +75,7 @@ impl Marks {
                 break;
             };
             let mark = parse(&rest[2..end]);
-            if !matches!(mark, Some(Mark::Line(..))) {
+            if !matches!(mark, Some(Mark::Line(..) | Mark::Past(_))) {
                 plain.extend_from_slice(&rest[..=end]);
             }
             if let Some(mark) = mark {
@@ -95,9 +99,14 @@ fn parse(body: &[u8]) -> Option<Mark> {
         let (number, line) = said.split_once(';')?;
         return Some(Mark::Line(number.parse().ok()?, line.to_owned()));
     }
+    if let Some(said) = body.strip_prefix("7770;") {
+        return Some(Mark::Past(said.to_owned()));
+    }
     let said = body.strip_prefix("133;")?;
-    if said == "D" || said.starts_with("D;") {
-        return Some(Mark::End);
+    if let Some(status) = said.strip_prefix('D') {
+        return Some(Mark::End(
+            status.strip_prefix(';').and_then(|it| it.parse().ok()).unwrap_or(0),
+        ));
     }
     let (kind, number) = said.split_once(';')?;
     let number = number.parse().ok()?;
@@ -112,7 +121,7 @@ fn parse(body: &[u8]) -> Option<Mark> {
 mod tests {
     use super::*;
 
-    const ALL: &[u8] = b"hi\x1b[1mbold\x1b]0;title\x07\x1b]133;D;0\x07$ \x1b]133;B;4\x07ls\x1b]7771;4;ls ;x\x07\r\n\x1b]133;C;4\x07out";
+    const ALL: &[u8] = b"hi\x1b[1mbold\x1b]0;title\x07\x1b]133;D;3\x07$ \x1b]133;B;4\x07ls\x1b]7771;4;ls ;x\x07\r\n\x1b]133;C;4\x07out";
 
     fn joined(pieces: Vec<Piece>) -> (Vec<u8>, Vec<Mark>) {
         let (mut bytes, mut marks) = (Vec::new(), Vec::new());
@@ -131,7 +140,7 @@ mod tests {
         assert_eq!(
             whole.1,
             [
-                Mark::End,
+                Mark::End(3),
                 Mark::Prompt(4),
                 Mark::Line(4, "ls ;x".into()),
                 Mark::Start(4)

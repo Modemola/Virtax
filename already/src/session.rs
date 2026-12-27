@@ -3,16 +3,18 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use already_core::brain::{Action, Brain, CopyId, Event, Timer};
+use already_core::guess::History;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use virtax::{Client, Typed};
 
-use crate::world::{Failed, Heard, World, WorldId, remove};
+use crate::world::{Failed, Heard, World, WorldId, gone_on, left, remove};
 use crate::{Options, terminal};
 
 /// Which machine a session is in by now, by the machine it began in.
@@ -33,6 +35,22 @@ fn settle(place: &PathBuf, machine: &str) -> std::io::Result<()> {
     file.write_all(machine.as_bytes())?;
     file.sync_all()?;
     fs::rename(new, place)
+}
+
+/// What was learned in a session, for the next one. It may tell what the person does, so nobody else can read it.
+fn keep(path: &PathBuf, learned: &str) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let new = path.with_extension("history-new");
+    let _ = fs::remove_file(&new);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&new)?;
+    file.write_all(learned.as_bytes())?;
+    fs::rename(new, path)
 }
 
 /// How long what a session wrote before may still be arriving, once it is taken up again.
@@ -74,7 +92,14 @@ struct Session {
 
 pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
     let place = place(&options.machine);
-    let at = fs::read_to_string(&place).unwrap_or_else(|_| options.machine.clone());
+    let at = match fs::read_to_string(&place) {
+        Ok(at) => at,
+        Err(_) => gone_on(client, &options.machine)
+            .await?
+            .map_or_else(|| options.machine.clone(), |id| id.as_ref().to_owned()),
+    };
+    let learned = place.with_file_name(format!("{}.history", options.machine));
+    let history = History::read(&fs::read_to_string(&learned).unwrap_or_default());
     let machine = client.machines().get(at.as_str()).await?;
     let mut size = terminal::size();
     let (heard, mut hears) = mpsc::channel(1024);
@@ -103,13 +128,42 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
         refused: 0,
         saved: Duration::ZERO,
     };
+    // It is listed here, before a copy of our own is made, and removed in the background.
+    match left(client, &session.began).await {
+        Ok(left) => {
+            for (machine, point) in left {
+                // Killed between the switch and saying so: it is the one the session goes on in.
+                if machine == session.now.machine.id {
+                    // Its way out is still shut; the machine the session began in knows how it should be.
+                    let like = client.machines().get(session.began.as_str()).await;
+                    let like = like.unwrap_or_else(|_| session.now.machine.clone());
+                    let open = session.now.open(client, &like, &session.began);
+                    session.now.machine.shape.devices.clone_from(&like.shape.devices);
+                    session.clearing.spawn(async move {
+                        let _ = open.await;
+                    });
+                    continue;
+                }
+                session.note("cleared", &format!(",\"machine\":\"{machine}\""));
+                let client = client.clone();
+                session
+                    .clearing
+                    .spawn(async move { remove(&client, &machine, point.as_ref()).await });
+            }
+        }
+        Err(error) => eprintln!("already: cannot see what was left behind: {error}"),
+    }
     let raw = terminal::Raw::new()?;
     let mut keys = terminal::keys();
     let mut resized = signal(SignalKind::window_change())?;
     let mut hung_up = signal(SignalKind::hangup())?;
     let mut ended = signal(SignalKind::terminate())?;
     let steps = std::env::var("ALREADY_STEPS").ok().and_then(|steps| steps.parse().ok());
-    let mut brain = Brain::guessing(steps.unwrap_or(STEPS));
+    let mut brain = Brain::guessing(
+        steps.unwrap_or(STEPS),
+        history,
+        std::env::var_os("ALREADY_HIDE").is_some(),
+    );
     let why = loop {
         let event = tokio::select! {
             typed = keys.recv() => match typed {
@@ -142,6 +196,10 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
         brain.at(session.start.elapsed().as_millis() as u64);
         for action in brain.on(event) {
             session.act(action).await?;
+        }
+        if let Some(said) = brain.learned() {
+            // Without it the next session only knows less.
+            let _ = keep(&learned, &said);
         }
     };
     drop(raw);
@@ -204,7 +262,9 @@ impl Session {
             // The baseline is taken in the machine to be copied.
             "marked" if self.of.get(&id) == Some(&from) => {
                 let name = format!("{}-already-{id}", self.began);
-                let copy = self.world(from)?.copy(&self.client, id, name, &self.heard);
+                let copy = self
+                    .world(from)?
+                    .copy(&self.client, id, name, self.began.clone(), &self.heard);
                 let made = self.made.clone();
                 self.made_yet += 1;
                 tokio::spawn(async move {
@@ -347,7 +407,7 @@ impl Session {
                 saved.as_millis()
             ),
         );
-        let open = self.now.open(&self.client, &old.machine);
+        let open = self.now.open(&self.client, &old.machine, &self.began);
         // What it is a copy of, as its nets are to be from now on.
         self.now.machine = client_machine(&self.now, &old);
         let client = self.client.clone();
@@ -382,9 +442,10 @@ impl Session {
     }
 }
 
-/// The copy's machine, with the way out the machine it replaces had: a copy of it is to get that one, not its own.
+/// The copy's machine, with the way out, the names and the labels the machine it replaces had: a copy of it is to get that one, not its own.
 fn client_machine(copy: &World, old: &World) -> virtax::Machine {
     let mut machine = copy.machine.clone();
     machine.shape.devices.clone_from(&old.machine.shape.devices);
+    machine.labels.clone_from(&old.machine.labels);
     machine
 }
