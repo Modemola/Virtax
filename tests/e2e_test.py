@@ -97,8 +97,12 @@ class Terminal:
     def type(self, keys):
         os.write(self.fd, keys.encode())
 
-    def run(self, line, prompt="133;B;"):
-        """Gives a command and waits for the next prompt."""
+    def run(self, line, prompt="133;B;", think=0):
+        """Gives a command, after so many seconds, and waits for the next prompt. Without time to think there is none to
+        run ahead in either, and Already learns that."""
+        end = time.monotonic() + think
+        while time.monotonic() < end:
+            self.read(end - time.monotonic())
         self.type(line + "\r")
         self.until("133;C;"); self.until(prompt); self.until("\x07")
 
@@ -155,7 +159,7 @@ class Test(unittest.TestCase):
         t.run("cd /root; secret=$RANDOM$RANDOM; n=0; sleep 1000 & ")
         t.run(build.replace("\n", "\x16\n"))
         t.secret, t.shell = t.say("$secret"), t.say("$$")
-        t.run("echo edit"); t.run("build"); t.run("echo edit")
+        t.run("echo edit"); t.run("build", think=3); t.run("echo edit")
         return t
 
     def now(self):
@@ -234,7 +238,7 @@ class Test(unittest.TestCase):
         t.until("133;B;1\x07", 30)
         t.run("cd /root; n=0; (while :; do echo x >> /root/log; sleep 0.05; done) &")
         t.run(SLOW.replace("\n", "\x16\n"))
-        t.run("echo edit"); t.run("build"); t.run("echo edit")
+        t.run("echo edit"); t.run("build", think=3); t.run("echo edit")
         time.sleep(2)
         t.type("build\r"); t.until("built 2"); t.until("133;B;"); t.until("\x07")
         self.assertEqual(t.count("switch"), 0, t.events())
@@ -251,7 +255,7 @@ class Test(unittest.TestCase):
         t.until("built 2"); t.until("133;B;"); t.until("\x07")  # the screen is drawn again
         self.assertEqual(t.say("$secret $n"), f"{secret} 2")
         # And it guesses again.
-        t.run("echo edit"); t.run("build"); t.run("echo edit")
+        t.run("echo edit"); t.run("build", think=3); t.run("echo edit")
         t.ran_ahead(2.5)
         t.type("build\r"); t.until("built 4")
         t.until("133;B;")
@@ -265,7 +269,7 @@ class Test(unittest.TestCase):
         t.until("133;B;1\x07", 30)
         t.run("cd /root; set +m; n=0; arm() { (sleep 2; echo stamp-$(date +%s%N)- | tee -a /root/stamps) & }")
         t.run("build() { python3 -c 'import time; time.sleep(0.8)'; n=$((n+1)); echo built $n | tee -a /root/built; }")
-        t.run("arm"); t.run("build"); time.sleep(2)
+        t.run("arm"); t.run("build", think=2.5)
         used, tries = [], 18
         for number in range(2, 2 + tries):
             t.run(f": {number}")  # never seen before, so that arm is not run ahead
@@ -312,7 +316,7 @@ print("files", took(files), "database", took(database), "s;")
             said = "files" + t.wrote[start:t.seen].decode(); t.until("133;B;"); t.until("\x07")
             return said
         before = [measure(n) for n in range(3)]
-        t.run("echo edit"); t.run("build"); t.run("echo edit"); t.ran_ahead(5); t.run("build")
+        t.run("echo edit"); t.run("build", think=3); t.run("echo edit"); t.ran_ahead(5); t.run("build")
         self.assertEqual(t.count("switch"), 1, t.events())
         after = [measure(n) for n in range(3, 6)]
         print(f"\nbefore a switch: {before[1:]}\n   right after it: {after}")
@@ -326,8 +330,7 @@ print("files", took(files), "database", took(database), "s;")
         t.run("two() { sleep 1; k=two$k; echo 2 >> /root/steps; echo did two; }")
         t.run(third)
         for line in ("zero", "one", "two", "three"):
-            t.run(line)
-        t.k = "twoone"
+            t.run(line, think=2)
         t.run(": 0"); t.run("rm steps; k="); t.run("zero")
         end = time.monotonic() + 25
         while len(self.alive(t)) < 3 or not t.read_quiet(1.5):

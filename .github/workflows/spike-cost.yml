@@ -1,0 +1,31 @@
+name: spike-cost
+on:
+  push:
+    paths: [spike/cost.c, .github/workflows/spike-cost.yml]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      matrix: { again: [1, 2, 3] }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VIRTAX_VERSION: "0.1.22"
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          gcc -O1 -static -o cost spike/cost.c
+          tests/cluster.sh > install.txt 2>&1 || { tail -40 install.txt; exit 1; }
+          export PATH="$HOME/.local/bin:$PATH"
+          VIRTAX_API_KEY=$(cat .virtax-state/api-key); echo "::add-mask::$VIRTAX_API_KEY"; export VIRTAX_API_KEY
+          export VIRTAX_API=$(cat .virtax-state/at)
+          disk=$(vx disk from-image docker.io/library/python:3.12-slim --name python | grep -oE 'dsk_[0-9a-f]+' | head -1); vx disk wait "$disk"
+          m=$(vx machine create "$disk" --name m --cpus 1 --memory 1G -- sleep infinity | grep -oE 'mch_[0-9a-f]+' | head -1)
+          until vx machine exec "$m" -- true >/dev/null 2>&1; do sleep 0.2; done
+          vx machine fs write "$m" /cost --input cost --mode 755
+          echo "COST ON $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)"
+          echo "in the runner, itself a machine on a real server:"; ./cost
+          vx machine exec "$m" -- sh -c '/cost touch > /out 2>&1 &'; sleep 2
+          vx machine capture "$m" --name p > /dev/null; sleep 3; vx machine exec "$m" -- touch /go; sleep 6
+          echo "in our machine, inside the runner:"; vx machine exec "$m" -- cat /out
