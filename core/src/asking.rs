@@ -170,6 +170,8 @@ struct Now {
     kept: Option<bool>,
     did: Did,
     unsure: Option<Unsure>,
+    /// The person began to say no.
+    refusing: bool,
 }
 
 pub struct Asker {
@@ -250,6 +252,15 @@ impl Asker {
         std::mem::take(&mut self.do_)
     }
 
+    /// The person says no, and is still typing why. Nothing that happens in the machine brings the question back.
+    pub fn refusing(&mut self) {
+        if let Some(now) = &mut self.current
+            && now.stage == Stage::Asked
+        {
+            now.refusing = true;
+        }
+    }
+
     /// The person's answer. A yes counts only once they were asked; a no at any time before a yes, and also ends their
     /// interest in a command that takes too long to be tried.
     #[must_use]
@@ -259,6 +270,7 @@ impl Asker {
         };
         let asked = now.stage == Stage::Asked;
         match answer {
+            Answer::Yes if now.refusing => {}
             Answer::Yes if asked && now.unsure.is_none() => self.hold(),
             Answer::Yes if asked => self.itself(),
             Answer::No(why)
@@ -324,7 +336,7 @@ impl Asker {
                 if self
                     .current
                     .as_ref()
-                    .is_some_and(|now| now.world == id && !now.itself && now.unsure.is_none())
+                    .is_some_and(|now| now.world == id && !now.itself && now.unsure.is_none() && !now.refusing)
                 {
                     match self.current.as_ref().map(|now| now.stage) {
                         // It is lost with a yes said to it: nothing was moved yet, so the person is asked again.
@@ -337,7 +349,11 @@ impl Asker {
                 }
             }
             Event::Changed(id) if about(&self.current, id, Stage::Asked) => {
-                if self.current.as_ref().is_some_and(|now| now.unsure.is_none()) {
+                if self
+                    .current
+                    .as_ref()
+                    .is_some_and(|now| now.unsure.is_none() && !now.refusing)
+                {
                     self.again();
                 }
             }
@@ -401,6 +417,7 @@ impl Asker {
                 kept: None,
                 did: Did::default(),
                 unsure: None,
+                refusing: false,
             });
             self.say.push(if self.rests { Say::Trying } else { Say::Busy });
             self.fork();

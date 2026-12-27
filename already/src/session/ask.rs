@@ -107,6 +107,8 @@ struct Pane {
     asked: Option<Instant>,
     /// The reason for a no that is being typed.
     reason: Option<String>,
+    /// The request went away while they typed: the rest of that line is for nobody.
+    unheard: bool,
     tries: Option<Instant>,
     answered: Option<Instant>,
 }
@@ -143,6 +145,7 @@ async fn pane(
         headed: 0,
         asked: None,
         reason: None,
+        unheard: false,
         tries: None,
         answered: None,
     };
@@ -177,7 +180,12 @@ async fn pane(
                         pane.answered = Some(Instant::now());
                         asker.answer(answer)
                     }
-                    None => continue,
+                    None => {
+                        if pane.reason.is_some() {
+                            asker.refusing();
+                        }
+                        continue;
+                    }
                 }
             }
             Ok((stream, _)) = listener.accept() => {
@@ -270,6 +278,7 @@ impl Pane {
         for byte in bytes {
             match (*byte, &mut self.reason) {
                 (3, _) => return None,
+                (byte, _) if self.unheard => self.unheard = byte != b'\r' && byte != b'\n',
                 (b'\r' | b'\n', Some(_)) => {
                     return Some(self.reason.take().map(|why| Answer::No(why.trim().to_owned())));
                 }
@@ -356,6 +365,7 @@ impl Pane {
             Say::Running => out(&format!("  {DIM}running it in your machine...{END}\n")),
             Say::Over(reply) => {
                 let since = self.answered.take().map_or(0, |at| at.elapsed().as_millis());
+                self.unheard = self.reason.is_some();
                 (self.asked, self.tries, self.reason) = (None, None, None);
                 out(&match (&reply.outcome, &reply.did) {
                     (Outcome::Ran, Some(did)) => format!(
@@ -509,10 +519,10 @@ fn told(reply: &Reply) -> Value {
             .map(|(kind, line)| format!("{kind} {line}"))
             .collect();
         format!(
-            "{}\n[exit status {}]\n[files and processes]\n{}",
-            did.said.trim_end(),
+            "[exit status {}]\n[files and processes]\n{}\n[what it wrote]\n{}",
             did.status,
-            list.join("\n")
+            list.join("\n"),
+            did.said.trim_end()
         )
     });
     match &reply.outcome {

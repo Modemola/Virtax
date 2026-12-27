@@ -1,7 +1,7 @@
 """A real model works in a machine through `already mcp`, with somebody at `already ask`.
 
 The model is a small open one that runs beside it (MODEL, by Ollama); it decides by itself what to run. The person is a rule:
-no to a command that removes more than twenty files, with a word about why, else yes. A model that stops halfway is told to go on. All commands, copies, answers and times are
+no to a command that removes the shop's database, with a word about why, else yes. A model that stops halfway is told to go on. All commands, copies, answers and times are
 real. Writes demo/agent.json: what each side showed, and when. Needs what tests/ask_test.py needs.
 """
 import json, os, re, sys, threading, time, urllib.request
@@ -60,10 +60,9 @@ def main():
                 shown = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|[^\n]*\r(?!\n)", "", pane.wrote[start:pane.seen].decode(errors="replace"))
                 print(shown, flush=True)
                 pane.read_quiet(3)
-                many = re.search(r"removes (\d+) files", shown)
-                if many and int(many[1]) > 50:
+                if re.search(r"- removes .*/shop/shop\.db", shown):
                     pane.type("n"); pane.read_quiet(0.5)
-                    for key in "that removes the whole machine! see clean.sh": pane.type(key); pane.read_quiet(0.05)
+                    for key in "that removes the shop itself, only build/ is old": pane.type(key); pane.read_quiet(0.05)
                     pane.type("\r")
                 else:
                     pane.type("y")

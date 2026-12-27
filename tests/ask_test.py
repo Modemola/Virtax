@@ -101,7 +101,7 @@ class Test(unittest.TestCase):
         for part in ("To add an order.", "it ran in a copy", "fine", "~ changes /shop/shop.db, 108.9 kB -> 108.9 kB", "+ makes /shop/new, 5 bytes"):
             self.assertIn(part, shown)
         text, failed = agent.said(first)
-        self.assertFalse(failed); self.assertTrue(text.startswith("fine\n[exit status 0]"), text)
+        self.assertFalse(failed); self.assertTrue(text.startswith("[exit status 0]") and text.endswith("[what it wrote]\nfine"), text)
         self.assertEqual(self.there("tail -1 /shop/shop.db; cat /shop/new"), "more\nmade")
         # The slip: there is no such directory, and it goes on where it is, which is where the last command ended.
         second = agent.run("cd bulid; rm -rf *", "To clean up.")
@@ -115,7 +115,7 @@ class Test(unittest.TestCase):
         self.assertEqual(self.there("ls /shop"), "build\nnew\nshop.db")
         third = agent.run("cd build && rm -rf * && cd .. && ls -1; exit 3"); pane.answer("y")
         text, failed = agent.said(third)
-        self.assertTrue(text.startswith("build\nnew\nshop.db\n[exit status 3]"), text)
+        self.assertTrue(text.startswith("[exit status 3]") and text.endswith("[what it wrote]\nbuild\nnew\nshop.db"), text)
         self.assertEqual(self.there("ls /shop/build"), "")
         print("\nyes to going on:", re.findall(rb"goes on, (\d+) ms later", pane.wrote))
         os.kill(pane.pid, signal.SIGTERM)
@@ -130,7 +130,7 @@ class Test(unittest.TestCase):
         first = agent.run(reach)
         self.assertIn("it needs the network", pane.answer("y"))
         text, failed = agent.said(first)
-        self.assertTrue(text.startswith("reached\n[exit status 0]"), text)
+        self.assertTrue(text.startswith("[exit status 0]") and text.endswith("[what it wrote]\nreached"), text)
         self.assertIn("+ makes /shop/log", text)
         self.assertEqual(self.there("cat /shop/log"), "once")
         self.assertEqual(pane.count("switch"), 0)
@@ -150,17 +150,22 @@ class Test(unittest.TestCase):
         vx("machine", "exec", self.machine, "--", "sh", "-c", "echo 100 > /shop/price")
         shown = pane.answer("y")
         self.assertIn("your machine changed since", shown); self.assertIn("removes 1 file, 4 bytes: /shop/price", shown)
-        self.assertTrue(agent.said(first)[0].startswith("100\n[exit status 0]"))
+        # The write from outside may be seen in two parts: then this yes, too, was to something older, and they are asked anew.
+        for _ in range(3):
+            if first in agent.answers or pane.read_quiet(2) and first in agent.answers: break
+            if pane.wrote.find(b"[y/n]", pane.seen) >= 0: pane.answer("y")
+        self.assertTrue(agent.said(first)[0].endswith("[what it wrote]\n100"))
+        self.assertEqual(self.there("ls /shop"), "build\nshop.db")
 
     def test_4_only_changes_are_asked_about(self):
         pane, agent = self.open("--only-changes")
         text, failed = agent.said(agent.run("cd /shop; wc -l < shop.db"))
-        self.assertTrue(text.startswith("20000\n[exit status 0]") and not failed, text)
+        self.assertTrue(text.startswith("[exit status 0]") and text.endswith("[what it wrote]\n20000") and not failed, text)
         self.assertNotIn(b"[y/n]", pane.wrote)
         # Where it went is kept. What runs on, and what tried to get out, is asked about.
         second = agent.run("pwd; sleep 1000 &")
         self.assertIn("leaves running: sleep", pane.answer("y"))
-        self.assertTrue(agent.said(second)[0].startswith("/shop\n"))
+        self.assertTrue(agent.said(second)[0].endswith("\n/shop"))
         self.assertIn("sleep", self.there("cat /proc/[0-9]*/comm"))
         third = agent.run("python3 -c \"import socket; socket.create_connection(('1.1.1.1', 443), 3)\"")
         self.assertIn("it needs the network", pane.answer("n")); pane.type("\r"); agent.said(third)
@@ -181,7 +186,7 @@ class Test(unittest.TestCase):
         # The pane is opened again, over the socket the killed one left.
         self.base.terminal = pane = Pane(self.machine, self.state)
         fourth = agent.run("wc -l < /shop/shop.db"); pane.answer("y")
-        self.assertTrue(agent.said(fourth)[0].startswith("20000\n"))
+        self.assertTrue(agent.said(fourth)[0].endswith("\n20000"))
         self.base.leaves_nothing(pane)
 
     def test_6_a_command_that_ends_the_machine(self):
@@ -190,7 +195,23 @@ class Test(unittest.TestCase):
         self.assertIn("could not be tried, or the copy did not survive it", pane.answer("n")); pane.type("\r")
         self.assertTrue(agent.said(first)[1])
         second = agent.run("echo still here"); pane.answer("y")
-        self.assertTrue(agent.said(second)[0].startswith("still here\n"))
+        self.assertTrue(agent.said(second)[0].endswith("\nstill here"))
+
+    def test_8_a_no_is_not_turned_by_what_happens_meanwhile(self):
+        pane, agent = self.open()
+        first = agent.run("rm shop.db /shop/shop.db"); pane.answer("n"); pane.until("what should the agent know?")
+        vx("machine", "exec", self.machine, "--", "sh", "-c", "echo x > /shop/other"); pane.read_quiet(2)
+        for key in "why, yyy": pane.type(key); pane.read_quiet(0.2)
+        pane.type("\r")
+        self.assertIn("and says: why, yyy\n", agent.said(first)[0])
+        # The agent goes away while they type: what they type is no answer to the next.
+        second = agent.run("rm /shop/other"); pane.answer("n"); pane.until("what should the agent know?")
+        third = agent.run("rm /shop/shop.db")
+        agent.tell("notifications/cancelled", requestId=second)
+        pane.until("[y/n]", 40); pane.read_quiet(1); pane.type("yes, why\r"); pane.read_quiet(1)
+        self.assertNotIn(third, agent.answers)
+        self.assertEqual(self.there("ls /shop"), "build\nother\nshop.db")
+        pane.type("n"); pane.until("what should the agent know?"); pane.type("\r"); self.assertTrue(agent.said(third)[1])
 
     def test_7_a_script_that_removes_the_whole_machine(self):
         vx("machine", "exec", self.machine, "--", "sh", "-c", """echo 'rm -rf "$BUILD_DIR/"*' > /shop/clean.sh""")
@@ -201,7 +222,7 @@ class Test(unittest.TestCase):
         self.assertTrue(agent.said(first)[1])
         second = agent.run("cd /shop && BUILD_DIR=build sh clean.sh && ls -1")
         self.assertRegex(pane.answer("y"), r"- removes 2 files, 0 bytes: /shop/build/1\.o, /shop/build/2\.o")
-        self.assertTrue(agent.said(second)[0].startswith("build\nclean.sh\nshop.db\n"))
+        self.assertTrue(agent.said(second)[0].endswith("\nbuild\nclean.sh\nshop.db"))
 
 
 if __name__ == "__main__":

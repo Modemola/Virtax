@@ -121,6 +121,23 @@ fn a_changed_machine_is_tried_anew_and_needs_a_new_yes() {
 }
 
 #[test]
+fn a_no_that_is_being_explained_stays_a_no() {
+    for event in [Event::Changed(1), Event::CopyFailed(1)] {
+        let mut asker = at_prompt(false);
+        let _ = asker.ask(request(1));
+        let _ = tried(&mut asker, 1, SOME, true);
+        let _ = asker.say();
+        asker.refusing();
+        assert!(asker.on(event).is_empty() && asker.say().is_empty());
+        assert!(asker.answer(Answer::Yes).is_empty());
+        assert_eq!(
+            asker.answer(Answer::No("why".into())),
+            [Action::Discard(1, Why::OtherCommand)]
+        );
+    }
+}
+
+#[test]
 fn what_needs_the_network_runs_in_the_machine_after_a_yes() {
     let mut asker = at_prompt(true);
     let _ = asker.ask(request(1));
