@@ -1,0 +1,216 @@
+//! Machines: the one the person is in, and the copies made of it.
+
+use std::error::Error;
+use std::time::Duration;
+
+use tokio::sync::mpsc;
+use tokio_stream::StreamExt;
+use tokio_stream::wrappers::ReceiverStream;
+use virtax::{
+    Arrival, Client, Egress, Exec, KeptInput, Machine, MachineId, Net, PointId, RemoveDisks, Terminal, Typed, Written,
+};
+
+pub type Failed = Box<dyn Error + Send + Sync>;
+
+const SHELL: &str = "already-shell";
+const AGENT: &str = "already-agent";
+const HOOKS: &[u8] = include_bytes!("../../shell/bash.sh");
+
+/// Which world something comes from: 0 for the machine the session began in, else the copy's number.
+pub type WorldId = u64;
+
+#[derive(Debug)]
+pub enum Heard {
+    Shell(WorldId, Vec<u8>),
+    ShellEnded(WorldId, String),
+    Agent(WorldId, String),
+    AgentEnded(WorldId),
+}
+
+/// A machine with its terminal and its agent joined.
+pub struct World {
+    pub id: WorldId,
+    pub machine: Machine,
+    /// The point it was started from.
+    pub point: Option<PointId>,
+    shell: mpsc::Sender<Typed>,
+    agent: mpsc::Sender<Typed>,
+}
+
+type Wrote = std::pin::Pin<Box<dyn tokio_stream::Stream<Item = Result<Written, virtax::Error>> + Send>>;
+
+impl World {
+    /// Goes into a machine: takes up the session there is, or starts one.
+    pub async fn enter(
+        client: &Client,
+        machine: Machine,
+        size: Terminal,
+        agent: &std::path::Path,
+        heard: &mpsc::Sender<Heard>,
+    ) -> Result<Self, Failed> {
+        if let Ok(world) = Self::join(client, 0, machine.clone(), None, heard).await {
+            world.shell(Typed::Resize(size)).await;
+            return Ok(world);
+        }
+        let handle = client.machine(&machine.id);
+        let program = std::fs::read(agent).map_err(|e| format!("cannot read the agent {}: {e}", agent.display()))?;
+        handle.fs().mkdir("/.already", Some(0o755)).await?;
+        for (path, bytes, mode) in [("/.already/agent", program, 0o755), ("/.already/bash.sh", HOOKS.to_vec(), 0o644)] {
+            handle.fs().write(path, tokio_stream::once(bytes), Some(mode), None).await?;
+        }
+        let (shell, keys) = mpsc::channel(256);
+        let term = std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".into());
+        let command = Exec::new(["bash", "--rcfile", "/.already/bash.sh", "-i"])
+            .name(SHELL)
+            .keep()
+            .terminal(size)
+            .env("TERM", term);
+        listen_shell(0, handle.exec(command, ReceiverStream::new(keys)).await?, heard.clone());
+        let (agent, orders) = mpsc::channel(256);
+        let command = Exec::new(["/.already/agent"]).name(AGENT).keep();
+        listen_agent(0, handle.exec(command, ReceiverStream::new(orders)).await?, heard.clone());
+        Ok(Self { id: 0, machine, point: None, shell, agent })
+    }
+
+    /// Takes up the terminal and the agent a machine holds, from what they write next.
+    async fn join(
+        client: &Client,
+        id: WorldId,
+        machine: Machine,
+        point: Option<PointId>,
+        heard: &mpsc::Sender<Heard>,
+    ) -> Result<Self, virtax::Error> {
+        let handle = client.machine(&machine.id);
+        let (shell, keys) = mpsc::channel(256);
+        let (agent, orders) = mpsc::channel(256);
+        // "Had everything": the join then goes on from now.
+        let shell_wrote = handle.join_again(SHELL, u64::MAX, &KeptInput::new(), ReceiverStream::new(keys)).await?;
+        let agent_wrote = handle.join_again(AGENT, u64::MAX, &KeptInput::new(), ReceiverStream::new(orders)).await?;
+        listen_shell(id, shell_wrote, heard.clone());
+        listen_agent(id, agent_wrote, heard.clone());
+        Ok(Self { id, machine, point, shell, agent })
+    }
+
+    pub async fn shell(&self, typed: Typed) {
+        let _ = self.shell.send(typed).await;
+    }
+
+    pub async fn agent(&self, order: String) {
+        let _ = self.agent.send(Typed::Chunk((order + "\n").into_bytes())).await;
+    }
+
+    /// A copy of this machine as it is now, that nothing can leave.
+    pub fn copy(
+        &self,
+        client: &Client,
+        id: WorldId,
+        name: String,
+        heard: &mpsc::Sender<Heard>,
+    ) -> impl Future<Output = Result<Self, Failed>> + Send + 'static {
+        let (client, source, heard) = (client.clone(), self.machine.clone(), heard.clone());
+        async move {
+            if source.shape.blocks().any(|block| !block.is_boot()) {
+                return Err("a machine with more than its boot disk cannot be copied yet".into());
+            }
+            let point = client.machine(&source.id).capture().name(&name).await?.id;
+            let made = async {
+                client.point(&point).ready().await?;
+                let disk = client.point(&point).boot_disk().await?;
+                let mut create = client.machines().create_from_point(&point, &disk.id).name(&name).label("already", "copy");
+                for net in source.shape.nets() {
+                    create = create.net(Net::new(net.name.clone(), net.network.clone()).egress(Egress::Nothing));
+                }
+                match create.wait().await {
+                    Ok(Arrival::Arrived(machine)) => Ok(machine),
+                    Ok(other) => {
+                        remove(&client, &other.machine().id, None).await;
+                        Err(Failed::from(format!("the copy did not start: {other:?}")))
+                    }
+                    Err(error) => {
+                        let _ = client.disk(&disk.id).remove().await;
+                        Err(error.into())
+                    }
+                }
+            };
+            let machine = match made.await {
+                Ok(machine) => machine,
+                Err(error) => {
+                    let _ = client.point(&point).remove().await;
+                    return Err(error);
+                }
+            };
+            let mut tries = 0;
+            loop {
+                match Self::join(&client, id, machine.clone(), Some(point.clone()), &heard).await {
+                    Ok(world) => return Ok(world),
+                    Err(error) if tries == 100 => {
+                        remove(&client, &machine.id, Some(&point)).await;
+                        return Err(error.into());
+                    }
+                    Err(_) => tries += 1,
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    }
+
+    /// Lets it reach what the machine it replaces could.
+    pub fn open(&self, client: &Client, like: &Machine) -> impl Future<Output = Result<(), Failed>> + Send + 'static {
+        let handle = client.machine(&self.machine.id);
+        let nets: Vec<Net> = like.shape.nets().cloned().collect();
+        async move {
+            for net in nets {
+                handle.egress(&net.name, net.egress).await?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Ends a machine and removes it with its boot disk, and the point it came from.
+pub async fn remove(client: &Client, machine: &MachineId, point: Option<&PointId>) {
+    let handle = client.machine(machine);
+    let _ = handle.stop().force().wait().await;
+    let _ = handle.remove().disks(RemoveDisks::Boot).await;
+    if let Some(point) = point {
+        let _ = client.point(point).remove().await;
+    }
+}
+
+fn listen_shell(id: WorldId, mut wrote: Wrote, heard: mpsc::Sender<Heard>) {
+    tokio::spawn(async move {
+        let why = loop {
+            match wrote.next().await {
+                Some(Ok(Written::Output(bytes) | Written::Errors(bytes))) => {
+                    if heard.send(Heard::Shell(id, bytes)).await.is_err() {
+                        return;
+                    }
+                }
+                Some(Ok(Written::Exited(_))) => break String::new(),
+                Some(Ok(Written::Taken)) => break "another terminal took this session".to_owned(),
+                Some(Ok(_)) => {}
+                Some(Err(error)) => break error.to_string(),
+                None => break "the connection ended".to_owned(),
+            }
+        };
+        let _ = heard.send(Heard::ShellEnded(id, why)).await;
+    });
+}
+
+fn listen_agent(id: WorldId, mut wrote: Wrote, heard: mpsc::Sender<Heard>) {
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Some(Ok(said)) = wrote.next().await {
+            let Written::Output(bytes) = said else { continue };
+            held.extend(bytes);
+            while let Some(end) = held.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = held.drain(..=end).collect();
+                let line = String::from_utf8_lossy(&line).trim().to_owned();
+                if heard.send(Heard::Agent(id, line)).await.is_err() {
+                    return;
+                }
+            }
+        }
+        let _ = heard.send(Heard::AgentEnded(id)).await;
+    });
+}

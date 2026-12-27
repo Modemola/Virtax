@@ -1,0 +1,162 @@
+//! The marks the shell puts in what it writes, found in a stream that may be cut anywhere.
+
+/// A mark of the shell's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// The prompt of this number is shown, and a line can be typed.
+    Prompt(u64),
+    /// The command given at the prompt of this number starts.
+    Start(u64),
+    /// The last command ended.
+    End,
+    /// The answer to [`ASK`]: the prompt's number and the line as it stands.
+    Line(u64, String),
+}
+
+/// The keys that have the shell say the line being edited. The first does nothing but end a history search, in which
+/// bash cannot run the second.
+pub const ASK: &[u8] = b"\x1b[7773~\x1b[7771~";
+/// The key that has the shell empty the line being edited.
+pub const CLEAR: &[u8] = b"\x1b[7772~";
+
+/// The longest mark looked for; what is longer is not one of ours.
+const LONGEST: usize = 64 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Piece {
+    Bytes(Vec<u8>),
+    Mark(Mark),
+}
+
+/// Finds marks. Other sequences pass through untouched, and so do the prompt's marks' bytes (terminals know them); only
+/// an answer to [`ASK`] is taken out.
+#[derive(Default)]
+pub struct Marks {
+    held: Vec<u8>,
+}
+
+impl Marks {
+    pub fn read(&mut self, bytes: &[u8]) -> Vec<Piece> {
+        self.held.extend_from_slice(bytes);
+        let held = std::mem::take(&mut self.held);
+        let mut pieces = Vec::new();
+        let mut plain = Vec::new();
+        let mut at = 0;
+        while at < held.len() {
+            let rest = &held[at..];
+            let Some(escape) = rest.iter().position(|b| *b == 0x1b) else {
+                plain.extend_from_slice(rest);
+                break;
+            };
+            plain.extend_from_slice(&rest[..escape]);
+            at += escape;
+            let rest = &held[at..];
+            if !(rest.starts_with(b"\x1b]133;") || rest.starts_with(b"\x1b]7771;")) {
+                if b"\x1b]133;".starts_with(rest) || b"\x1b]7771;".starts_with(rest) {
+                    // It may yet become a mark.
+                    self.held = rest.to_vec();
+                    break;
+                }
+                plain.push(0x1b);
+                at += 1;
+                continue;
+            }
+            let Some(end) = rest.iter().position(|b| *b == 0x07) else {
+                if rest.len() > LONGEST {
+                    plain.push(0x1b);
+                    at += 1;
+                    continue;
+                }
+                self.held = rest.to_vec();
+                break;
+            };
+            let mark = parse(&rest[2..end]);
+            if !matches!(mark, Some(Mark::Line(..))) {
+                plain.extend_from_slice(&rest[..=end]);
+            }
+            if let Some(mark) = mark {
+                if !plain.is_empty() {
+                    pieces.push(Piece::Bytes(std::mem::take(&mut plain)));
+                }
+                pieces.push(Piece::Mark(mark));
+            }
+            at += end + 1;
+        }
+        if !plain.is_empty() {
+            pieces.push(Piece::Bytes(plain));
+        }
+        pieces
+    }
+}
+
+fn parse(body: &[u8]) -> Option<Mark> {
+    let body = std::str::from_utf8(body).ok()?;
+    if let Some(said) = body.strip_prefix("7771;") {
+        let (number, line) = said.split_once(';')?;
+        return Some(Mark::Line(number.parse().ok()?, line.to_owned()));
+    }
+    let said = body.strip_prefix("133;")?;
+    if said == "D" || said.starts_with("D;") {
+        return Some(Mark::End);
+    }
+    let (kind, number) = said.split_once(';')?;
+    let number = number.parse().ok()?;
+    match kind {
+        "B" => Some(Mark::Prompt(number)),
+        "C" => Some(Mark::Start(number)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: &[u8] = b"hi\x1b[1mbold\x1b]0;title\x07\x1b]133;D;0\x07$ \x1b]133;B;4\x07ls\x1b]7771;4;ls ;x\x07\r\n\x1b]133;C;4\x07out";
+
+    fn joined(pieces: Vec<Piece>) -> (Vec<u8>, Vec<Mark>) {
+        let (mut bytes, mut marks) = (Vec::new(), Vec::new());
+        for piece in pieces {
+            match piece {
+                Piece::Bytes(b) => bytes.extend(b),
+                Piece::Mark(m) => marks.push(m),
+            }
+        }
+        (bytes, marks)
+    }
+
+    #[test]
+    fn marks_are_found_however_the_stream_is_cut() {
+        let whole = joined(Marks::default().read(ALL));
+        assert_eq!(
+            whole.1,
+            [Mark::End, Mark::Prompt(4), Mark::Line(4, "ls ;x".into()), Mark::Start(4)]
+        );
+        for first in 0..ALL.len() {
+            for second in first..ALL.len() {
+                let mut marks = Marks::default();
+                let mut pieces = marks.read(&ALL[..first]);
+                pieces.extend(marks.read(&ALL[first..second]));
+                pieces.extend(marks.read(&ALL[second..]));
+                assert_eq!(joined(pieces), whole, "cut at {first} and {second}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_answer_is_taken_out() {
+        let (bytes, _) = joined(Marks::default().read(ALL));
+        let answer = b"\x1b]7771;4;ls ;x\x07";
+        let at = ALL.windows(answer.len()).position(|w| w == answer).unwrap();
+        let mut wanted = ALL.to_vec();
+        wanted.drain(at..at + answer.len());
+        assert_eq!(bytes, wanted);
+    }
+
+    #[test]
+    fn an_escape_key_alone_is_not_swallowed_for_good() {
+        let mut marks = Marks::default();
+        assert!(marks.read(b"\x1b").is_empty());
+        assert_eq!(marks.read(b"[A"), [Piece::Bytes(b"\x1b[A".to_vec())]);
+    }
+}

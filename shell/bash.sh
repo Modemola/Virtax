@@ -1,0 +1,37 @@
+# Already's marks for bash, read after the person's own settings. Used as: bash --rcfile /.already/bash.sh -i
+for __already_file in /etc/bash.bashrc ~/.bashrc; do
+    [ -r "$__already_file" ] && . "$__already_file"
+done
+unset __already_file
+__already_n=${__already_n:-0}
+echo $$ > "${ALREADY_DIR:-/.already}/shell"
+
+# Before each prompt: the last command ended, and the prompt has a number. Runs last, as a prompt program may set PS1.
+__already_prompt() {
+    local status=$?
+    printf '\e]133;D;%s\a' "$status"
+    __already_n=$((__already_n + 1))
+    case $PS1 in
+    *']133;B;'*) ;;
+    *) PS1=$PS1'\[\e]133;B;${__already_n}\a\]' ;;
+    esac
+    return "$status"
+}
+if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then
+    PROMPT_COMMAND+=(__already_prompt)
+else
+    PROMPT_COMMAND=${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}__already_prompt
+fi
+# After a whole command is read, before it runs.
+PS0='\e]133;C;${__already_n}\a'"$PS0"
+
+# The private keys: say the line, and empty it. Builtins alone, so that asking changes nothing.
+__already_say() { printf '\e]7771;%s;%s\a' "$__already_n" "$READLINE_LINE"; }
+__already_clear() { READLINE_LINE='' READLINE_POINT=0; }
+# The third ends a history search and does nothing else (it sets the mark where the cursor is).
+for __already_map in emacs vi-insert vi-command; do
+    bind -m "$__already_map" -x '"\e[7771~": __already_say'
+    bind -m "$__already_map" -x '"\e[7772~": __already_clear'
+    bind -m "$__already_map" '"\e[7773~": set-mark'
+done
+unset __already_map

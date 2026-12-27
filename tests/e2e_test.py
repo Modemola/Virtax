@@ -1,0 +1,235 @@
+"""Already on a real virtax cluster, through a real terminal.
+
+Needs vx, VIRTAX_API, VIRTAX_API_KEY, and DISK: a boot disk made from an image with bash and python3.
+    ALREADY=target/release/already DISK=dsk_... python3 tests/e2e_test.py
+"""
+import fcntl, json, os, pty, re, select, signal, struct, subprocess, tempfile, termios, time, unittest
+
+import pyte
+
+ALREADY, DISK = os.environ["ALREADY"], os.environ["DISK"]
+
+
+def vx(*words, check=True, give=None):
+    done = subprocess.run(["vx", *words], capture_output=True, input=give, timeout=60)
+    if check and done.returncode:
+        raise AssertionError(f"vx {words}: {done.stderr.decode()}")
+    return done.stdout.decode()
+
+
+def identity(kind, text):
+    return re.search(kind + r"_[0-9a-f]+", text)[0]
+
+
+class Terminal:
+    """`already` in a terminal of its own."""
+
+    def __init__(self, machine, state):
+        self.log = tempfile.mktemp()
+        self.pid, self.fd = pty.fork()
+        if not self.pid:
+            os.environ["XDG_STATE_HOME"] = state
+            os.execv(ALREADY, [ALREADY, machine, "--agent", os.environ["AGENT"], "--log", self.log])
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        self.wrote, self.seen = b"", 0
+        self.display = pyte.Screen(100, 30); self.stream = pyte.ByteStream(self.display)
+
+    def read(self, wait):
+        if select.select([self.fd], [], [], max(0, wait))[0]:
+            try:
+                got = os.read(self.fd, 65536)
+            except OSError:
+                return False
+            self.wrote += got; self.stream.feed(got)
+            return True
+        return False
+
+    def until(self, what, wait=20):
+        """Waits for what comes after all that was waited for before. Answers how long it took."""
+        what, began = what.encode(), time.monotonic()
+        while (at := self.wrote.find(what, self.seen)) < 0:
+            left = began + wait - time.monotonic()
+            if left <= 0 or not self.read(left):
+                raise AssertionError(f"no {what!r}\nscreen:\n" + "\n".join(self.lines()) + f"\nlog: {self.events()}")
+        self.seen = at + len(what)
+        return time.monotonic() - began
+
+    def lines(self):
+        return [line.rstrip() for line in self.display.display if line.strip()]
+
+    def events(self):
+        try:
+            return [json.loads(line) for line in open(self.log)]
+        except FileNotFoundError:
+            return []
+
+    def count(self, what):
+        return sum(event["what"] == what for event in self.events())
+
+    def happens(self, what, times, wait=20):
+        end = time.monotonic() + wait
+        while self.count(what) < times:
+            if time.monotonic() > end:
+                raise AssertionError(f"no {times}x {what}: {self.events()}\n" + "\n".join(self.lines()))
+            self.read(0.02)
+
+    def type(self, keys):
+        os.write(self.fd, keys.encode())
+
+    def run(self, line, prompt="133;B;"):
+        """Gives a command and waits for the next prompt."""
+        self.type(line + "\r")
+        self.until("133;C;"); self.until(prompt); self.until("\x07")
+
+    def say(self, expression):
+        """What the shell prints for an expression."""
+        self.type(f"echo '<<'{expression}'>>'\r")
+        self.until("133;C;"); self.until("<<")
+        start = self.seen
+        self.until(">>")
+        said = self.wrote[start:self.seen - 2].decode()
+        self.until("133;B;"); self.until("\x07")
+        return said.replace("\r\n", "\n")
+
+
+# What takes long: it works for about two seconds, counts in the shell's memory, and leaves a line in a file.
+SLOW = ("build() { python3 -c 'import time; e=time.time()+2\nwhile time.time()<e: pass'; "
+        "n=$((n+1)); echo built $n | tee -a /root/built; }")
+
+
+class Test(unittest.TestCase):
+    def setUp(self):
+        self.state = tempfile.mkdtemp()
+        disk = identity("dsk", vx("disk", "copy", DISK))
+        self.network = identity("net", vx("network", "create", "--name", self._testMethodName[-40:].replace("_", "-")))
+        self.machine = identity("mch", vx("machine", "create", disk, "--name", "e2e", "--cpus", "2", "--memory", "1G",
+                                          "--net", f"eth0={self.network}", "--", "sleep", "infinity"))
+        for _ in range(100):
+            if subprocess.run(["vx", "machine", "exec", self.machine, "--", "true"], capture_output=True).returncode == 0:
+                break
+            time.sleep(0.1)
+        self.terminal = None
+
+    def tearDown(self):
+        if self.terminal:
+            try:
+                os.kill(self.terminal.pid, signal.SIGTERM)
+                while self.terminal.read(10):
+                    pass
+                os.waitpid(self.terminal.pid, 0)
+            except (OSError, ChildProcessError):
+                pass
+            said = [e for e in self.terminal.events() if e["what"] in ("switch", "discard", "changed", "copy failed")]
+            print(f"\n{self._testMethodName}: " + "; ".join(
+                " ".join(str(v) for k, v in e.items() if k != "at_ms") for e in said[:8]), flush=True)
+        for line in vx("machine", "list", "--network", self.network, check=False).splitlines():
+            if found := re.search(r"mch_[0-9a-f]+", line):
+                vx("machine", "stop", found[0], "--force", check=False)
+                vx("machine", "remove", found[0], check=False)
+
+    def open(self, build=SLOW):
+        """A terminal at a prompt where `build` was the command after `echo edit` before, and so is guessed."""
+        self.terminal = t = Terminal(self.machine, self.state)
+        t.until("133;B;1\x07", 30)
+        t.run("cd /root; secret=$RANDOM$RANDOM; n=0; sleep 1000 & ")
+        t.run(build.replace("\n", "\x16\n"))
+        t.run("echo edit"); t.run("build"); t.run("echo edit")
+        return t
+
+    def now(self):
+        return open(f"{self.state}/already/{self.machine}").read()
+
+    def test_1_right_guesses_one_after_another(self):
+        t = self.open()
+        secret, pid = t.say("$secret"), t.say("$$")
+        waited = []
+        for number in range(2, 5):
+            t.run("echo edit")
+            t.happens("ahead", t.count("copied")); time.sleep(2.8)
+            while t.count("ahead") < t.count("copy"):
+                t.happens("ahead", t.count("copy")); time.sleep(2.8)
+            switches = t.count("switch")
+            t.type("build")
+            t.read(0.1)
+            t.type("\r")
+            waited.append(t.until(f"built {number}"))
+            t.until("133;B;"); t.until("\x07")
+            self.assertEqual(t.count("switch"), switches + 1, t.events())
+        print("\nEnter to result, a command of 2 s:", ", ".join(f"{w * 1000:.0f} ms" for w in waited))
+        self.assertLess(max(waited), 0.5)
+        # The same shell with the same memory, and each command ran once.
+        self.assertEqual(t.say("$secret $$ $n $PWD"), f"{secret} {pid} 4 /root")
+        self.assertEqual(t.say('"$(cat built)"'), "built 1\nbuilt 2\nbuilt 3\nbuilt 4")
+        self.assertIn("sleep 1000", t.say('"$(jobs)"'))
+        # Where it goes on, and what became of the machine it began in.
+        self.assertNotEqual(self.now(), self.machine)
+        self.assertIn("stopped", vx("machine", "get", self.machine))
+        # The way out is open again.
+        reach = "python3 -c \"import socket; socket.create_connection(('1.1.1.1',443),5); print('reached')\""
+        self.assertEqual(t.say(f"\"$({reach})\""), "reached")
+        self.assertEqual(sum(line.count("built 4") for line in t.lines()), 2, t.lines())
+
+    def test_2_a_wrong_guess_leaves_no_trace(self):
+        t = self.open()
+        t.happens("ahead", 1); time.sleep(2.5)
+        t.run("echo other")
+        self.assertEqual(t.say("$n"), "1")
+        self.assertEqual(t.say('"$(cat built)"'), "built 1")
+        self.assertEqual(t.count("switch"), 0)
+
+    def test_3_a_file_changed_from_elsewhere_just_before_enter(self):
+        t = self.open()
+        t.happens("ahead", 1); time.sleep(2.5)
+        self.assertEqual(t.count("changed"), 0, t.events())
+        t.type("build")
+        vx("machine", "fs", "write", self.machine, "/root/news", give=b"kept")
+        t.type("\r")
+        t.until("built 2"); t.until("133;B;"); t.until("\x07")
+        self.assertEqual(t.count("switch"), 0, t.events())
+        self.assertEqual(t.say('"$(cat news)" $n'), "kept 2")
+
+    def test_4_a_guess_that_reaches_out_is_not_used(self):
+        t = self.open(build="build() { python3 -c \"import socket; socket.create_connection(('1.1.1.1',443),1)\" 2>/dev/null"
+                            " && r=reached || r=cut-off; n=$((n+1)); echo built $n $r; }")
+        t.happens("ahead", 1); time.sleep(2)
+        t.type("build\r")
+        t.until("built 2 reached")
+        self.assertEqual(t.count("switch"), 0, t.events())
+        self.assertIn("Outside", [e.get("why") for e in t.events()])
+
+    def test_5_enter_while_the_guess_still_runs(self):
+        t = self.open()
+        t.happens("ahead", 1); time.sleep(0.7)
+        t.type("build\r")
+        waited = t.until("built 2")
+        t.until("133;B;"); t.until("\x07")
+        self.assertEqual(t.count("switch"), 1, t.events())
+        self.assertLess(waited, 1.8)
+        self.assertEqual(t.say('"$(cat built)"'), "built 1\nbuilt 2")
+
+    def test_6_a_machine_that_never_rests_is_never_replaced(self):
+        t = Terminal(self.machine, self.state)
+        self.terminal = t
+        t.until("133;B;1\x07", 30)
+        t.run("cd /root; n=0; (while :; do echo x >> /root/log; sleep 0.05; done) &")
+        t.run(SLOW.replace("\n", "\x16\n"))
+        t.run("echo edit"); t.run("build"); t.run("echo edit")
+        time.sleep(2)
+        t.type("build\r"); t.until("built 2"); t.until("133;B;"); t.until("\x07")
+        self.assertEqual(t.count("switch"), 0, t.events())
+        self.assertGreater(t.count("changed"), 0)
+
+    def test_7_the_program_is_killed_and_the_session_goes_on(self):
+        t = self.open()
+        t.happens("ahead", 1); time.sleep(2.5)
+        t.type("build\r"); t.until("built 2"); t.until("133;B;"); t.until("\x07")
+        self.assertEqual(t.count("switch"), 1, t.events())
+        secret = t.say("$secret")
+        os.kill(t.pid, signal.SIGKILL); os.waitpid(t.pid, 0)
+        self.terminal = t = Terminal(self.machine, self.state)
+        time.sleep(1.5)
+        self.assertEqual(t.say("$secret $n"), f"{secret} 2")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1, warnings="ignore")
