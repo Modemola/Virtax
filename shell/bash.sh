@@ -34,6 +34,18 @@ __already_past() {
 # After a whole command is read, before it runs.
 PS0='\e]133;C;${__already_n}\a'"$PS0"
 
+# Runs what an agent asked for, which is written down beside this file: in a shell of its own, so that an `exit` in it ends
+# only that, and with nothing to read. Where it ends up is where the next begins.
+__already_ask() {
+    local at=${ALREADY_DIR:-/.already} status
+    rm -f "$at/cwd"
+    TERM=dumb NO_COLOR=1 PAGER=cat GIT_PAGER=cat AT=$at \
+        bash -c 'trap "pwd > \"$AT/cwd\"" EXIT; eval "$(cat "$AT/command")"' bash </dev/null
+    status=$?
+    [ ! -s "$at/cwd" ] || CDPATH= cd -- "$(cat "$at/cwd")" 2>/dev/null
+    return $status
+}
+
 # The private keys: say the line, and empty it. Builtins alone, so that asking changes nothing.
 __already_say() { printf '\e]7771;%s;%s\a' "$__already_n" "$READLINE_LINE"; }
 __already_clear() { READLINE_LINE='' READLINE_POINT=0; }

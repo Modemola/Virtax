@@ -11,11 +11,14 @@
 //! - `outside ID`: whether anything was sent out since that baseline, which may be one of the last few. Answers `outside ID no` or `outside ID WHY`.
 //! - `cost ID`: what the first write to a page costs here since the machine was copied. Answers `cost ID NANOSECONDS`.
 //! - `pages ID`: how many pages were given out so far, and how many there are. Answers `pages ID GIVEN ALL`.
+//! - `look ID`: looks at all files and processes. Answers `looked ID`.
+//! - `seen ID`: what became of them since. Answers `files ID` and what [`look::Look::since`] says.
 //!
 //! What the person's own shell does is not a change: it only edits the line. Its children count.
 
 mod changes;
 mod files;
+mod look;
 mod memory;
 mod processes;
 
@@ -38,7 +41,9 @@ fn main() -> io::Result<()> {
     let mut arguments = std::env::args().skip(1);
     let shell_pid_file = arguments.next().unwrap_or_else(|| "/.already/shell".to_owned());
     let root = arguments.next().unwrap_or_else(|| "/".to_owned());
-    let mut watch = Watch::new(root.into(), shell_pid_file.into())?;
+    let root = std::path::PathBuf::from(root);
+    let mut watch = Watch::new(root.clone(), shell_pid_file.into())?;
+    let mut look: Option<look::Look> = None;
     let mut memory = memory::Memory::new();
     let mut frozen: Option<(processes::Frozen, Instant)> = None;
     let mut condemned = false;
@@ -112,6 +117,17 @@ fn main() -> io::Result<()> {
                 (Some("pages"), Some(id)) => {
                     let (given, all) = memory::pages();
                     say(&format!("pages {id} {given} {all}"));
+                }
+                (Some("look"), Some(id)) => {
+                    look = Some(look::Look::new(&root, watch.shell()));
+                    say(&format!("looked {id}"));
+                }
+                (Some("seen"), Some(id)) => {
+                    let now = look::Look::new(&root, watch.shell());
+                    match look.take() {
+                        Some(was) => say(&format!("files {id} {}", now.since(&was))),
+                        None => say(&format!("files {id}")),
+                    }
                 }
                 _ => say("what?"),
             }

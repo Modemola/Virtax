@@ -17,6 +17,7 @@ version = "0.1.0"
 dependencies = [
  "already-core",
  "libc",
+ "serde_json",
  "tokio",
  "tokio-stream",
  "virtax",

@@ -27,7 +27,7 @@ class Agent:
 
     def ask(self, line):
         self.process.stdin.write((line + "\n").encode()); self.process.stdin.flush()
-        answer = {"mark": "marked", "outside": "outside", "cost": "cost", "pages": "pages", "condemn": "condemned"}[line.split()[0]]
+        answer = {"mark": "marked", "outside": "outside", "cost": "cost", "pages": "pages", "condemn": "condemned", "look": "looked", "seen": "files"}[line.split()[0]]
         while (said := self.read()) and not said.startswith(answer):
             pass  # a change it spoke of before it read the order
         return said
@@ -76,6 +76,21 @@ class Test(unittest.TestCase):
             return os.stat(f"{self.dir}/n").st_mtime_ns != before
         self.assertTrue(goes_on())
         return goes_on
+
+    def test_it_tells_what_a_command_did(self):
+        self.start()
+        self.assertEqual(self.agent.ask("seen 1"), "files 1")  # nothing to compare with
+        self.assertEqual(self.agent.ask("look 1"), "looked 1")
+        self.assertEqual(self.agent.ask("seen 1"), "files 1 0 0 0 0 0 0")
+        open(f"{self.dir}/gone", "w").write("y" * 500); open(f"{self.dir}/a/same", "w").write("s")
+        self.agent.ask("look 2")
+        os.remove(f"{self.dir}/gone"); open(f"{self.dir}/a/b/file", "w").write("x" * 10)
+        open(f"{self.dir}/a tab\there", "w").write("new"); os.chmod(f"{self.dir}/a", 0o700)
+        child = self.child("time.sleep(100)")
+        counts, *some = self.agent.ask("seen 2").split("\t")
+        self.assertEqual(counts, "files 2 1 500 2 1 1 0")
+        self.assertEqual(some, [f"- 500 0 {self.dir}/gone", f"~ 4096 10 {self.dir}/a/b/file", f"~ 0 0 {self.dir}/a",
+                                f"+ 0 3 {self.dir}/a tab\\there", "> 0 0 " + open(f"/proc/{child.pid}/comm").read().strip()])
 
     def test_condemned_is_only_what_held_still_until_then(self):
         self.start()

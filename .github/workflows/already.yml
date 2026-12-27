@@ -15,11 +15,12 @@ jobs:
       - run: cargo test -p already-core
       - run: cargo build --release --target x86_64-unknown-linux-musl -p already-agent
       - run: pip install --break-system-packages pyte && python3 tests/shell_test.py
+      - run: cargo build -p already && pip install --break-system-packages mcp==2.4.1 && ALREADY=$PWD/target/debug/already python3 tests/mcp_test.py
       - run: sudo python3 tests/agent_test.py "$PWD/target/x86_64-unknown-linux-musl/release/already-agent"
   whole:
     strategy:
       fail-fast: false
-      matrix: { part: [kill-1, kill-2, kill-3, kill-4, kill-5, shown, scenarios, chain, moment, slowdown, demo, demo-2, demo-3, try, session-test, session-compile, session-data, session-look, session-test-2, session-compile-2, session-data-2, session-test-3, session-compile-3, session-data-3] }
+      matrix: { part: [ask-1, ask-2, kill-1, kill-2, kill-3, kill-4, kill-5, shown, scenarios, chain, moment, slowdown, demo, demo-2, demo-3, try, session-test, session-compile, session-data, session-look, session-test-2, session-compile-2, session-data-2, session-test-3, session-compile-3, session-data-3] }
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -50,6 +51,8 @@ jobs:
             wait $one || bad=1; wait $two || bad=1; cat one.txt two.txt; exit ${bad:-0} ;;
           kill-*) case $PART in kill-1) tests="k1 k4 k7" ;; kill-2) tests="k2 k5 k8" ;; kill-3) tests="k3 k6 k9" ;; kill-4) tests="l1 l2 l3" ;; kill-5) tests=l4 ;; esac
             python3 tests/e2e_test.py $(printf -- '-k test_%s ' $tests); exit ;;
+          ask-1) python3 tests/ask_test.py -k test_1 -k test_2 -k test_3; exit ;;
+          ask-2) python3 tests/ask_test.py -k test_4 -k test_5 -k test_6; exit ;;
           moment) python3 tests/e2e_test.py -k test_8; exit ;;
           session-*) kind=${PART#session-}; python3 measure/sessions.py ${kind%-*}; exit ;;
           shown) python3 tests/e2e_test.py -k test_a; exit ;;

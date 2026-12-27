@@ -36,6 +36,10 @@ pub enum Event {
     Counted(u64, u64),
     /// What the first write to a page costs in a copy, in nanoseconds.
     PageCosts(u64),
+    /// What a machine is before a command is known: see [`Action::Prepare`].
+    Looked(CopyId),
+    /// The answer to [`Action::Seen`], for [`Files::read`](crate::asking::Files::read).
+    Files(CopyId, String),
     /// The terminal's size changed.
     Resized,
     /// A timer of [`Action::After`] is over.
@@ -76,6 +80,10 @@ pub enum Action {
     Adopt(CopyId),
     /// Ask how many pages of memory the original was given so far.
     Count,
+    /// Write a command down in a machine, for its shell to run, and look at its files as they are before.
+    Prepare(CopyId, String),
+    /// Ask what became of the files and processes since.
+    Seen(CopyId),
     /// Say [`Event::Timer`] after so many milliseconds.
     After(u64, Timer),
 }
@@ -259,6 +267,8 @@ impl Brain {
                 self.history_grew = false;
             }
             Event::PageCosts(nanoseconds) => self.history.page_costs(nanoseconds),
+            // For an agent's requests alone.
+            Event::Looked(_) | Event::Files(..) => {}
             Event::Resized => self.discard_all(Why::Resized),
             Event::Timer(Timer::Enter(number)) => {
                 if self.enter.as_ref().is_some_and(|enter| enter.number == number) {

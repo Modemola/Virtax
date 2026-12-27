@@ -43,7 +43,7 @@ impl Watch {
         &self.id
     }
 
-    fn shell(&self) -> Option<i32> {
+    pub fn shell(&self) -> Option<i32> {
         fs::read_to_string(&self.shell_pid_file).ok()?.trim().parse().ok()
     }
 

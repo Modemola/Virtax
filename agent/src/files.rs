@@ -26,6 +26,12 @@ const NOT: [&str; 4] = ["proc", "sys", "dev", ".already"];
 /// each copy as it starts, so it tells nothing of what the person's programs do.
 const VIRTAX: [&str; 3] = ["hostname.virtax", "hosts.virtax", ".resolv.conf.virtax"];
 
+/// Whether something in a directory is the kernel's, Already's or Virtax's.
+pub fn not_the_persons(root: &Path, directory: &Path, name: &std::ffi::OsStr) -> bool {
+    directory == root && NOT.iter().any(|not| name == *not)
+        || directory == root.join("etc") && VIRTAX.iter().any(|it| name == *it)
+}
+
 const WRITTEN_MOST: usize = 4096;
 const LARGE: u64 = 1 << 20;
 

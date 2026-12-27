@@ -1,4 +1,6 @@
-//! Carries out what [`Brain`] decides.
+//! Carries out what [`Brain`] decides, and in [`ask`] what the person does.
+
+pub mod ask;
 
 use std::collections::HashMap;
 use std::fs;
@@ -13,17 +15,22 @@ use already_core::marks::{ASK, CLEAR};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
-use virtax::{Client, Typed};
+use virtax::{Client, Terminal, Typed};
 
 use crate::world::{Failed, Heard, World, WorldId, done, half_done, left, made_here, reach, remove, runs_again};
 use crate::{Options, terminal};
 
-/// Which machine a session is in by now, by the machine it began in.
-fn place(began: &str) -> PathBuf {
+/// What is kept between sessions.
+fn state() -> PathBuf {
     let state = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state"));
-    state.join("already").join(began)
+    state.join("already")
+}
+
+/// Which machine a session is in by now, by the machine it began in.
+fn place(began: &str) -> PathBuf {
+    state().join(began)
 }
 
 /// Written whole or not at all: a session must never be in two places.
@@ -93,52 +100,82 @@ struct Session {
     saved: Duration,
 }
 
-pub async fn run(client: &Client, mut options: Options) -> Result<String, Failed> {
-    // It may be given by its name; what is made for the session is named by its id.
-    match client.machines().get(options.machine.as_str()).await {
-        Ok(machine) => options.machine = machine.id.as_ref().to_owned(),
-        // It may be gone while the session goes on elsewhere.
-        Err(virtax::Error::Missing(_)) => {}
-        Err(error) => return Err(error.into()),
+/// A session, and all that is heard in it.
+struct Opened {
+    session: Session,
+    hears: mpsc::Receiver<Heard>,
+    makes: mpsc::Receiver<(CopyId, Result<World, Failed>)>,
+    times: mpsc::Receiver<Timer>,
+    /// It was there already.
+    again: bool,
+}
+
+impl Session {
+    /// Goes into the machine, or takes the session up where it is by now.
+    async fn open(client: &Client, mut options: Options, size: Terminal) -> Result<Opened, Failed> {
+        // It may be given by its name; what is made for the session is named by its id.
+        match client.machines().get(options.machine.as_str()).await {
+            Ok(machine) => options.machine = machine.id.as_ref().to_owned(),
+            // It may be gone while the session goes on elsewhere.
+            Err(virtax::Error::Missing(_)) => {}
+            Err(error) => return Err(error.into()),
+        }
+        let place = place(&options.machine);
+        let noted = fs::read_to_string(&place).ok();
+        let machine = crate::world::place(client, &options.machine, noted.as_deref()).await?;
+        let machine = runs_again(client, machine).await?;
+        let (heard, hears) = mpsc::channel(1024);
+        let (made, makes) = mpsc::channel(16);
+        let (timers, times) = mpsc::channel(64);
+        let (now, again) = World::enter(client, machine, size, &options.agent, &heard).await?;
+        let mut session = Session {
+            client: client.clone(),
+            ours: ours(&options.machine),
+            began: options.machine,
+            place,
+            now,
+            copies: HashMap::new(),
+            of: HashMap::new(),
+            made_yet: 0,
+            runs: HashMap::new(),
+            // For comparing: the same terminal, that never guesses.
+            blind: std::env::var_os("ALREADY_NEVER").is_some(),
+            heard,
+            made,
+            timers,
+            clearing: JoinSet::new(),
+            log: options.log.map(fs::File::create).transpose()?,
+            start: Instant::now(),
+            entered: Instant::now(),
+            switches: 0,
+            refused: 0,
+            saved: Duration::ZERO,
+        };
+        if half_done(&session.now.machine) {
+            session.finish_switch().await?;
+        }
+        session.clear_left().await;
+        Ok(Opened {
+            session,
+            hears,
+            makes,
+            times,
+            again,
+        })
     }
-    let place = place(&options.machine);
-    let noted = fs::read_to_string(&place).ok();
-    let machine = crate::world::place(client, &options.machine, noted.as_deref()).await?;
-    let machine = runs_again(client, machine).await?;
-    let learned = place.with_file_name(format!("{}.history", options.machine));
-    let history = History::read(&fs::read_to_string(&learned).unwrap_or_default());
+}
+
+pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
     let mut size = terminal::size();
-    let (heard, mut hears) = mpsc::channel(1024);
-    let (made, mut makes) = mpsc::channel(16);
-    let (timers, mut times) = mpsc::channel(64);
-    let (now, again) = World::enter(client, machine, size, &options.agent, &heard).await?;
-    let mut session = Session {
-        client: client.clone(),
-        ours: ours(&options.machine),
-        began: options.machine,
-        place,
-        now,
-        copies: HashMap::new(),
-        of: HashMap::new(),
-        made_yet: 0,
-        runs: HashMap::new(),
-        // For comparing: the same terminal, that never guesses.
-        blind: std::env::var_os("ALREADY_NEVER").is_some(),
-        heard,
-        made,
-        timers,
-        clearing: JoinSet::new(),
-        log: options.log.map(fs::File::create).transpose()?,
-        start: Instant::now(),
-        entered: Instant::now(),
-        switches: 0,
-        refused: 0,
-        saved: Duration::ZERO,
-    };
-    if half_done(&session.now.machine) {
-        session.finish_switch().await?;
-    }
-    session.clear_left().await;
+    let Opened {
+        mut session,
+        mut hears,
+        mut makes,
+        mut times,
+        again,
+    } = Session::open(client, options, size).await?;
+    let learned = session.place.with_file_name(format!("{}.history", session.began));
+    let history = History::read(&fs::read_to_string(&learned).unwrap_or_default());
     let raw = terminal::Raw::new()?;
     let mut keys = terminal::keys();
     let mut resized = signal(SignalKind::window_change())?;
@@ -337,6 +374,8 @@ impl Session {
                 Some(Event::PageCosts(why.parse().ok()?))
             }
             "condemned" if from == self.now.id => Some(Event::Condemned(id, why == "yes")),
+            "looked" if from == id => Some(Event::Looked(id)),
+            "files" if from == id => Some(Event::Files(id, why.to_owned())),
             "outside" if from == id => Some(Event::CopyKept(id, why == "no")),
             _ => None,
         }
@@ -429,6 +468,23 @@ impl Session {
             Action::Condemn(id) => {
                 reach("held");
                 self.now.agent(format!("condemn {id}")).await;
+            }
+            Action::Prepare(id, command) => {
+                if let Some(world) = self.world(id) {
+                    // Should it not get there, no answer comes, and that is seen.
+                    if world
+                        .write(&self.client, "/.already/command", command.into_bytes())
+                        .await
+                        .is_ok()
+                    {
+                        world.agent(format!("look {id}")).await;
+                    }
+                }
+            }
+            Action::Seen(id) => {
+                if let Some(world) = self.world(id) {
+                    world.agent(format!("seen {id}")).await;
+                }
             }
             Action::Count => self.now.agent(format!("pages {}", self.now.id)).await,
             Action::Release => self.now.agent("release".to_owned()).await,
