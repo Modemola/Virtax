@@ -66,6 +66,14 @@ class Test(unittest.TestCase):
         self.assertEqual(self.agent.read(), "released")
         return said
 
+    def test_an_older_baseline_still_answers_for_what_was_sent(self):
+        self.start()
+        self.assertEqual(self.agent.ask("mark 2"), "marked 2")
+        self.assertEqual(self.agent.ask("outside 1"), "outside 1 no")
+        self.assertEqual(self.agent.ask("outside 2"), "outside 2 no")
+        self.assertEqual(self.agent.ask("outside 3"), "outside 3 no such baseline")
+        self.assertEqual(self.hold("1"), "held 1 no such baseline")  # only the last is watched for changes
+
     def test_a_quiet_machine_is_the_same(self):
         self.child("while True: time.sleep(0.01)")  # it runs, but does nothing anyone could see
         self.start()
@@ -168,6 +176,10 @@ class Test(unittest.TestCase):
         self.assertEqual(self.agent.ask("outside 1"), "outside 1 no")
         self.assertEqual(self.hold(), "held 1 same")
         out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); out.sendto(b"x", ("10.77.0.2", 9)); os.read(tap, 2048)  # a tap counts what is read from it
+        self.assertEqual(self.agent.ask("outside 1"), "outside 1 something was sent")
+        # A later baseline forgets it; the one before does not.
+        self.agent.ask("mark 2")
+        self.assertEqual(self.agent.ask("outside 2"), "outside 2 no")
         self.assertEqual(self.agent.ask("outside 1"), "outside 1 something was sent")
 
 

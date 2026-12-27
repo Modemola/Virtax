@@ -1,4 +1,8 @@
 //! The decisions. [`Brain`] is told what happens and answers with what to do; it never waits and never does I/O.
+//!
+//! Guesses form a chain. The first is run in a copy of the machine the person is in; the next in a copy of that copy,
+//! taken when its command had ended; and so on. A right Enter moves the person one link along, and the rest of the chain
+//! stands: its first link is a copy of the machine they are in now. Whatever makes a link useless makes all after it so.
 
 use std::collections::VecDeque;
 
@@ -46,8 +50,8 @@ pub enum Action {
     Type(Vec<u8>),
     /// Show these bytes to the person.
     Show(Vec<u8>),
-    /// Take a baseline of the original, then copy it.
-    Fork(CopyId),
+    /// Take a baseline of a machine, then copy it: the original, called 0 or by the copy it was, or another copy.
+    Fork { copy: CopyId, of: CopyId },
     /// Give these bytes to the copy.
     TypeInCopy(CopyId, Vec<u8>),
     /// Throw the copy away.
@@ -105,6 +109,8 @@ struct Guess {
     /// When the command began in the copy, and when it ended.
     began: u64,
     ended: Option<u64>,
+    /// The prompt it rests at once its command has ended: it can be copied there.
+    rests: Option<u64>,
 }
 
 /// An Enter that waits for its answers.
@@ -138,7 +144,11 @@ pub struct Brain {
     pasting: bool,
     last_typed: VecDeque<u8>,
     enter: Option<Enter>,
-    guess: Option<Guess>,
+    /// Which copy the original is; 0 before the first switch.
+    original: CopyId,
+    chain: VecDeque<Guess>,
+    /// The most links the chain may have.
+    steps: usize,
     copies: CopyId,
     enters: u64,
     quiet: u64,
@@ -150,6 +160,15 @@ pub struct Brain {
 }
 
 impl Brain {
+    /// Guesses at most so many commands ahead, and at least one.
+    #[must_use]
+    pub fn guessing(steps: usize) -> Self {
+        Self {
+            steps,
+            ..Self::default()
+        }
+    }
+
     /// What time it is, in milliseconds since any moment. To be said before [`Brain::on`].
     pub fn at(&mut self, now: u64) {
         self.now = now;
@@ -165,21 +184,17 @@ impl Brain {
             }
             Event::CopyReady(id) => self.copy_ready(id),
             Event::CopyShown(id, bytes) => self.copy_shown(id, &bytes),
-            Event::CopyFailed(id) => {
-                if self.is_guess(id) {
-                    self.discard(Why::Failed);
-                }
-            }
+            Event::CopyFailed(id) => self.discard(id, Why::Failed),
             Event::Changed(id) => {
-                if self.is_guess(id) {
-                    self.discard(Why::Changed);
+                if self.link(id).is_some() {
+                    self.discard(id, Why::Changed);
                     self.quiet = (self.quiet * 2).clamp(QUIET_LEAST, QUIET_MOST);
                     self.do_.push(Action::After(self.quiet, Timer::Quiet(self.prompt)));
                 }
             }
             Event::Held(id, same) => self.held(id, same),
             Event::CopyKept(id, kept) => self.copy_kept(id, kept),
-            Event::Resized => self.discard(Why::Resized),
+            Event::Resized => self.discard_all(Why::Resized),
             Event::Timer(Timer::Enter(number)) => {
                 if self.enter.as_ref().is_some_and(|enter| enter.number == number) {
                     self.pass(Why::NoAnswer);
@@ -187,15 +202,21 @@ impl Brain {
             }
             Event::Timer(Timer::Quiet(prompt)) => {
                 if prompt == self.prompt {
-                    self.fork();
+                    self.extend();
                 }
             }
         }
         std::mem::take(&mut self.do_)
     }
 
-    fn is_guess(&self, id: CopyId) -> bool {
-        self.guess.as_ref().is_some_and(|guess| guess.id == id)
+    /// Where in the chain a copy is.
+    fn link(&self, id: CopyId) -> Option<usize> {
+        self.chain.iter().position(|guess| guess.id == id)
+    }
+
+    /// Whether it is the copy the next Enter may switch to.
+    fn is_first(&self, id: CopyId) -> bool {
+        self.link(id) == Some(0)
     }
 
     fn typed(&mut self, bytes: &[u8]) {
@@ -252,8 +273,10 @@ impl Brain {
                     if let Some(ran) = self.ran.take() {
                         self.history.took(self.now.saturating_sub(ran));
                     }
-                    self.discard(Why::OtherCommand);
-                    self.fork();
+                    if self.chain.front().is_some_and(|guess| guess.prompt != prompt) {
+                        self.discard_all(Why::OtherCommand);
+                    }
+                    self.extend();
                 }
                 Piece::Mark(Mark::Start(_)) => self.fresh = false,
                 Piece::Mark(Mark::Line(prompt, line)) => self.line(prompt, line),
@@ -268,7 +291,7 @@ impl Brain {
             return;
         };
         enter.line = Some((prompt, line.clone()));
-        match &self.guess {
+        match self.chain.front() {
             None => self.pass(Why::OtherCommand),
             Some(guess) if guess.prompt != prompt || guess.line != line => self.pass(Why::OtherCommand),
             Some(guess) if guess.stage != Stage::Running => self.pass(Why::TooLate),
@@ -283,7 +306,7 @@ impl Brain {
         if !self.enter.as_ref().is_some_and(|enter| enter.held) {
             return;
         }
-        if !self.is_guess(id) || !same {
+        if !self.is_first(id) || !same {
             self.pass(Why::Changed);
         } else if let Some(enter) = &mut self.enter {
             enter.same = true;
@@ -292,17 +315,18 @@ impl Brain {
     }
 
     fn copy_kept(&mut self, id: CopyId, kept: bool) {
-        if !self.is_guess(id) || !self.enter.as_ref().is_some_and(|enter| enter.same) {
+        if !self.is_first(id) || !self.enter.as_ref().is_some_and(|enter| enter.same) {
             return;
         }
         if !kept {
             self.pass(Why::Outside);
             return;
         }
-        let (Some(guess), Some(enter)) = (self.guess.take(), self.enter.take()) else {
+        let (Some(guess), Some(enter)) = (self.chain.pop_front(), self.enter.take()) else {
             return;
         };
         self.do_.push(Action::Adopt(id));
+        self.original = id;
         self.history.add(&guess.line);
         match guess.ended {
             Some(ended) => {
@@ -314,6 +338,7 @@ impl Brain {
         self.fresh = false;
         self.marks = guess.marks;
         self.shown(guess.pieces);
+        self.extend();
         self.typed(&enter.queued);
     }
 
@@ -325,7 +350,7 @@ impl Brain {
         if enter.held {
             self.do_.push(Action::Release);
         }
-        self.discard(why);
+        self.discard_all(why);
         if let Some((_, line)) = &enter.line {
             self.history.add(line);
             self.ran = Some(self.now);
@@ -337,36 +362,59 @@ impl Brain {
         self.typed(&enter.queued);
     }
 
-    fn discard(&mut self, why: Why) {
-        if let Some(guess) = self.guess.take() {
-            self.do_.push(Action::Discard(guess.id, why));
+    /// Throws a copy away, and all that were made of it.
+    fn discard(&mut self, id: CopyId, why: Why) {
+        if let Some(at) = self.link(id) {
+            for guess in self.chain.drain(at..).rev() {
+                self.do_.push(Action::Discard(guess.id, why));
+            }
         }
     }
 
-    fn fork(&mut self) {
-        if !self.fresh || self.guess.is_some() || self.enter.is_some() {
+    fn discard_all(&mut self, why: Why) {
+        if let Some(first) = self.chain.front() {
+            self.discard(first.id, why);
+        }
+    }
+
+    /// Makes the chain a link longer, if its end is at rest and what comes next is worth it.
+    fn extend(&mut self) {
+        let steps = self.steps.max(1);
+        if self.enter.is_some() || self.chain.len() >= steps {
             return;
         }
-        let Some(line) = self.history.next() else {
+        let (of, prompt) = match self.chain.back() {
+            None if self.fresh => (self.original, self.prompt),
+            Some(Guess {
+                id,
+                rests: Some(prompt),
+                ..
+            }) => (*id, *prompt),
+            _ => return,
+        };
+        let ahead: Vec<&str> = self.chain.iter().map(|guess| guess.line.as_str()).collect();
+        let Some(line) = self.history.next(&ahead, steps - ahead.len()) else {
             return;
         };
+        let line = line.to_owned();
         self.copies += 1;
-        self.guess = Some(Guess {
+        self.chain.push_back(Guess {
             id: self.copies,
-            prompt: self.prompt,
-            line: line.to_owned(),
+            prompt,
+            line,
             stage: Stage::Making,
             marks: Marks::default(),
             pieces: Vec::new(),
             bytes: 0,
             began: 0,
             ended: None,
+            rests: None,
         });
-        self.do_.push(Action::Fork(self.copies));
+        self.do_.push(Action::Fork { copy: self.copies, of });
     }
 
     fn copy_ready(&mut self, id: CopyId) {
-        let Some(guess) = self.guess.as_mut().filter(|guess| guess.id == id) else {
+        let Some(guess) = self.chain.iter_mut().find(|guess| guess.id == id) else {
             return;
         };
         if guess.stage == Stage::Making {
@@ -378,7 +426,7 @@ impl Brain {
     }
 
     fn copy_shown(&mut self, id: CopyId, bytes: &[u8]) {
-        let Some(guess) = self.guess.as_mut().filter(|guess| guess.id == id) else {
+        let Some(guess) = self.chain.iter_mut().find(|guess| guess.id == id) else {
             return;
         };
         let mut failed = false;
@@ -400,15 +448,24 @@ impl Brain {
                     if piece == Piece::Mark(Mark::End) && guess.ended.is_none() {
                         guess.ended = Some(self.now);
                     }
+                    if let Piece::Mark(Mark::Prompt(prompt)) = piece
+                        && guess.ended.is_some()
+                        && prompt != guess.prompt
+                    {
+                        guess.rests = Some(prompt);
+                    }
                     guess.pieces.push(piece);
                 }
                 _ => {}
             }
         }
+        let (much, rests) = (guess.bytes > KEPT_MOST, guess.rests.is_some());
         if failed {
-            self.discard(Why::Failed);
-        } else if guess.bytes > KEPT_MOST {
-            self.discard(Why::TooMuch);
+            self.discard(id, Why::Failed);
+        } else if much {
+            self.discard(id, Why::TooMuch);
+        } else if rests {
+            self.extend();
         }
     }
 }

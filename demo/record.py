@@ -25,11 +25,20 @@ db.commit(); db.execute("vacuum")
 print("migrated", db.execute("select count(vat) from orders").fetchone()[0], "orders, vat total", db.execute("select sum(vat) from orders").fetchone()[0] / 100)
 '''
 
+LOOP = ("python3 restore.py", "python3 migrate.py", "python3 report.py")
+THINK = 3  # seconds before each command
+REPORT = '''import sqlite3
+db = sqlite3.connect("shop.db")
+for _ in range(6): rows = db.execute("select substr(day, 1, 7) month, count(*), sum(vat) from orders group by month order by month").fetchall()
+print("report:", len(rows), "months, best", max(rows, key=lambda row: row[2])[0])
+'''
+
 
 def record(kind):
     test = Test("test_1_right_guesses_one_after_another"); test._testMethodName = f"demo-{kind}"; test.setUp()
-    for name, text in (("restore.py", RESTORE), ("migrate.py", MIGRATE)):
+    for name, text in (("restore.py", RESTORE), ("migrate.py", MIGRATE), ("report.py", REPORT)):
         vx("machine", "fs", "write", test.machine, f"/root/{name}", give=text.encode())
+    os.environ["ALREADY_STEPS"] = {"one": "1"}.get(kind, "3")
     if kind == "plain":
         os.environ["ALREADY_NEVER"] = "1"  # the same terminal, that never guesses
     test.terminal = t = Terminal(test.machine, test.state)
@@ -42,17 +51,18 @@ def record(kind):
         feed(got)
     t.stream.feed = keep
     t.until("133;B;1\x07", 30)
-    t.run("cd /root; PS1=${PS1//'\\u@\\h:\\w'/shop}; clear")
-    t.run("python3 restore.py"); t.run("python3 migrate.py")  # the day before
-    t.run("clear")
+    t.run("cd /root; PS1=${PS1//'\\u@\\h:\\w'/shop}")
+    for line in LOOP:
+        t.run(line)  # the day before
     began, typing = time.monotonic(), random.Random(7)
+    frames.append([0, "o", "\x1b[2J\x1b[Hshop# "])
     def pause(seconds):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             t.read(end - time.monotonic())
     for _ in range(2):
-        for line, think in (("python3 restore.py", 1), ("python3 migrate.py", 6)):
-            pause(think)
+        for line in LOOP:
+            pause(THINK)
             for key in line:
                 t.type(key); pause(typing.uniform(0.04, 0.11))
             t.type("\r"); start = time.monotonic()
@@ -63,7 +73,7 @@ def record(kind):
         out.write(json.dumps({"version": 2, "width": 100, "height": 30}) + "\n")
         for at, what, text in frames:
             out.write(json.dumps([round(at, 4), what, text]) + "\n")
-    print(kind, "; ".join(f"{line}: {wait:.3f} s" for line, wait in waits), f"; {t.count('switch')} switches", flush=True)
+    print(kind, "; ".join(f"{line}: {wait:.3f} s" for line, wait in waits), f"; all {sum(wait for _, wait in waits):.1f} s; {t.count('switch')} switches", flush=True)
     at = {(e["what"], e.get("copy")): e["at_ms"] for e in t.events()}
     for copy in range(1, 1 + t.count("copy")):
         steps = [(what, at[what, copy] - at["copy", copy]) for what in ("copied", "ahead", "switch") if (what, copy) in at]

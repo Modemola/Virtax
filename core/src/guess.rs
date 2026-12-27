@@ -36,19 +36,44 @@ impl History {
         }
     }
 
+    /// What comes after the lines given, were those of `ahead` given too. Some, only if that or something at most
+    /// `steps` steps from there is worth a copy, and all up to it is likelier right than wrong.
     #[must_use]
-    pub fn next(&self) -> Option<&str> {
-        let ((last, _), before) = self.lines.split_last()?;
-        let followers: Vec<&(String, Option<u64>)> = (0..before.len())
-            .rev()
-            .filter(|at| before[*at].0 == *last)
-            .map(|at| &self.lines[at + 1])
-            .take(Self::TIMES)
+    pub fn next(&self, ahead: &[&str], steps: usize) -> Option<&str> {
+        let mut path: Vec<&str> = self.lines.iter().rev().take(2).rev().map(|it| it.0.as_str()).collect();
+        path.extend(ahead);
+        let (mut first, mut odds) = (None, 1.0);
+        for _ in 0..steps {
+            let ((line, took), right) = self.follows(&path)?;
+            odds *= right;
+            if odds < 0.5 || !fit(line) {
+                return None;
+            }
+            let first = *first.get_or_insert(line.as_str());
+            if took.is_none_or(|took| took >= Self::WORTH) {
+                return Some(first);
+            }
+            path.push(line);
+        }
+        None
+    }
+
+    /// What followed the end of `path` the last time, and how often it did. Two commands say more than one, if they
+    /// were given in this order before.
+    fn follows(&self, path: &[&str]) -> Option<(&(String, Option<u64>), f64)> {
+        let last = path.last()?;
+        let at = |at: usize| self.lines[at].0.as_str();
+        let once: Vec<usize> = (1..self.lines.len()).rev().filter(|it| at(it - 1) == *last).collect();
+        let twice: Vec<usize> = once
+            .iter()
+            .copied()
+            .filter(|it| *it > 1 && path.len() > 1 && at(it - 2) == path[path.len() - 2])
             .collect();
-        let (next, took) = followers.first()?;
-        let right = followers.iter().filter(|(line, _)| line == next).count();
-        let worth = took.is_none_or(|took| took >= Self::WORTH);
-        (right * 2 >= followers.len() && worth && fit(next)).then_some(next.as_str())
+        let mut times = if twice.is_empty() { once } else { twice };
+        times.truncate(Self::TIMES);
+        let next = &self.lines[*times.first()?];
+        let right = times.iter().filter(|it| self.lines[**it].0 == next.0).count();
+        Some((next, right as f64 / times.len() as f64))
     }
 }
 
@@ -67,7 +92,7 @@ mod tests {
         for line in lines {
             history.add(line);
         }
-        history.next().map(Into::into)
+        history.next(&[], 1).map(Into::into)
     }
 
     #[test]
@@ -95,12 +120,12 @@ mod tests {
             history.add(line);
             history.took(took);
         }
-        assert_eq!(history.next(), None);
+        assert_eq!(history.next(&[], 3), None);
         for (line, took) in [("build", 4000), ("edit", 10)] {
             history.add(line);
             history.took(took);
         }
-        assert_eq!(history.next(), Some("build"));
+        assert_eq!(history.next(&[], 1), Some("build"));
     }
 
     #[test]
@@ -110,5 +135,32 @@ mod tests {
             after(&["edit", "a", "edit", "b", "edit", "c", "edit", "c", "edit"]).as_deref(),
             Some("c")
         );
+    }
+
+    #[test]
+    fn a_quick_step_is_taken_for_the_slow_one_behind_it() {
+        let mut history = History::default();
+        for (line, took) in [
+            ("fetch", 900),
+            ("status", 5),
+            ("diff", 5),
+            ("build", 4000),
+            ("fetch", 900),
+        ] {
+            history.add(line);
+            history.took(took);
+        }
+        assert_eq!(history.next(&[], 2), None, "the build is three steps away");
+        assert_eq!(history.next(&[], 3), Some("status"));
+        assert_eq!(history.next(&["status"], 2), Some("diff"));
+        assert_eq!(history.next(&["status", "diff"], 1), Some("build"));
+        assert_eq!(history.next(&["status", "diff", "other"], 1), None);
+    }
+
+    #[test]
+    fn two_commands_say_more_than_one() {
+        // `make` is followed by `test` after `edit`, and by `ship` after `tag`.
+        let lines = ["edit", "make", "test", "tag", "make", "ship", "edit", "make"];
+        assert_eq!(after(&lines).as_deref(), Some("test"));
     }
 }

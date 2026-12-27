@@ -7,7 +7,7 @@
 //!   processes go on by themselves after a few seconds without a word, in case the one who asked is gone.
 //! - `release`: lets them go on. Answers `released`.
 //! - `condemn`: they never go on: another machine took this one's place. Answers `condemned`.
-//! - `outside ID`: whether anything was sent out since the baseline. Answers `outside ID no` or `outside ID WHY`.
+//! - `outside ID`: whether anything was sent out since that baseline, which may be one of the last few. Answers `outside ID no` or `outside ID WHY`.
 //!
 //! What the person's own shell does is not a change: it only edits the line. Its children count.
 

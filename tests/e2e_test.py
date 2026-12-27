@@ -54,6 +54,13 @@ class Terminal:
         self.seen = at + len(what)
         return time.monotonic() - began
 
+    def read_quiet(self, wait):
+        """Reads for a while; true when no copy was made or began its command meanwhile."""
+        before, end = len(self.events()), time.monotonic() + wait
+        while time.monotonic() < end:
+            self.read(end - time.monotonic())
+        return len(self.events()) == before
+
     def lines(self):
         return [line.rstrip() for line in self.display.display if line.strip()]
 
@@ -308,6 +315,76 @@ print("files", took(files), "database", took(database), "s;")
         self.assertEqual(t.count("switch"), 1, t.events())
         after = [measure(n) for n in range(3, 6)]
         print(f"\nbefore a switch: {before[1:]}\n   right after it: {after}")
+
+
+    def chain(self, third="three() { python3 -c 'import time; time.sleep(1)'; echo 3 >> /root/steps; echo did three; }"):
+        """A terminal after `one`, `two`, `three`, `zero`, where all three have run ahead, each in a copy of the last."""
+        self.terminal = t = Terminal(self.machine, self.state)
+        t.until("133;B;1\x07", 30)
+        t.run("cd /root; zero() { :; }; one() { sleep 1; k=one$k; echo 1 >> /root/steps; echo did one; }")
+        t.run("two() { sleep 1; k=two$k; echo 2 >> /root/steps; echo did two; }")
+        t.run(third)
+        for line in ("zero", "one", "two", "three"):
+            t.run(line)
+        t.k = "twoone"
+        t.run(": 0"); t.run("rm steps; k="); t.run("zero")
+        end = time.monotonic() + 25
+        while len(self.alive(t)) < 3 or not t.read_quiet(1.5):
+            self.assertLess(time.monotonic(), end, t.events())
+        return t
+
+    def alive(self, t):
+        """The copies that run or have run their command, in order."""
+        ahead = [e["copy"] for e in t.events() if e["what"] == "ahead"]
+        gone = {e["copy"] for e in t.events() if e["what"] in ("discard", "switch")}
+        return [copy for copy in ahead if copy not in gone]
+
+    def test_c1_three_steps_ahead(self):
+        t = self.chain()
+        waited = []
+        for line in ("one", "two", "three"):
+            t.type(line + "\r"); waited.append(t.until(f"did {line}")); t.until("133;B;"); t.until("\x07")
+        print("\nthree commands of 1 s, given one right after the other:", *(f"{w * 1000:.0f} ms" for w in waited))
+        self.assertEqual(t.count("switch"), 3, t.events())
+        self.assertLess(max(waited), 0.5)
+        self.assertEqual(t.say("$k $(tr -d '\\n' < steps)".replace("'", '"')), "twoone 123")
+        self.assertEqual([line for line in t.lines() if line.startswith("did")][-3:], ["did one", "did two", "did three"])
+
+    def test_c2_another_command_halfway(self):
+        t = self.chain()
+        t.run("one"); self.assertEqual(t.count("switch"), 1, t.events())
+        t.run("echo other")
+        self.assertEqual(t.say("$k $(tr -d '\\n' < steps)".replace("'", '"')), "one 1")  # nothing of two or three
+        self.assertEqual(t.count("switch"), 1, t.events())
+
+    def test_c3_a_change_halfway_ends_what_was_built_on_it(self):
+        t = self.chain()
+        t.run("one"); self.assertEqual(t.count("switch"), 1, t.events())
+        vx("machine", "fs", "write", self.now(), "/root/news", give=b"kept")
+        t.run("two")
+        self.assertEqual(t.count("switch"), 1, t.events())
+        self.assertEqual(t.say("$k $(tr -d '\\n' < steps) $(cat news)".replace("'", '"')), "twoone 12 kept")
+
+    def test_c4_a_step_that_reaches_out_waits_for_its_enter(self):
+        reach = ("three() { sleep 1; python3 -c \"import socket; socket.create_connection(('1.1.1.1',443),1)\" 2>/dev/null"
+                 " && r=reached || r=cut-off; echo 3 >> /root/steps; echo did three $r; }")
+        t = self.chain(third=reach)
+        t.run("one"); t.run("two")
+        self.assertEqual(t.count("switch"), 2, t.events())
+        t.type("three\r"); t.until("did three reached"); t.until("133;B;"); t.until("\x07")
+        self.assertEqual(t.count("switch"), 2, t.events())
+        self.assertEqual(t.say("$(tr -d '\\n' < steps)".replace("'", '"')), "123")
+
+    def test_c5_no_machine_is_left_behind(self):
+        t = self.chain()
+        t.run("one")
+        os.kill(t.pid, signal.SIGTERM)
+        while t.read(20):
+            pass
+        os.waitpid(t.pid, 0); self.terminal = None
+        left = {found[0] for line in vx("machine", "list", "--network", self.network).splitlines()
+                if (found := re.search(r"mch_[0-9a-f]+", line))}
+        self.assertEqual(left, {self.machine, self.now()})
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 //! A baseline of the machine, and what differs from it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -8,12 +8,17 @@ use std::path::PathBuf;
 use crate::files::Files;
 use crate::processes::{self, Frozen, Process};
 
+/// How many baselines of the network are kept: more than a chain of copies is long.
+const NETWORKS: usize = 16;
+
 pub struct Watch {
     files: Files,
     shell_pid_file: PathBuf,
     id: String,
     processes: BTreeMap<i32, Process>,
-    network: Network,
+    /// As it was at the last few baselines. A copy has those of what it was made of, so it can answer for all it sent
+    /// since before it was made, also once it has a baseline of its own to be copied from.
+    networks: VecDeque<(String, Network)>,
     /// The first change seen. It stays: a change does not go away.
     change: Option<String>,
 }
@@ -25,7 +30,7 @@ impl Watch {
             shell_pid_file,
             id: String::new(),
             processes: BTreeMap::new(),
-            network: Network::default(),
+            networks: VecDeque::new(),
             change: None,
         })
     }
@@ -47,7 +52,11 @@ impl Watch {
         self.id = id.to_owned();
         self.change = None;
         self.processes = self.look();
-        self.network = Network::now();
+        self.networks.retain(|(known, _)| known != id);
+        self.networks.push_back((id.to_owned(), Network::now()));
+        if self.networks.len() > NETWORKS {
+            self.networks.pop_front();
+        }
         Ok(())
     }
 
@@ -75,7 +84,7 @@ impl Watch {
         if self.change.is_none() {
             self.change = self.by_processes(sure);
         }
-        if self.change.is_none() && Network::now().spoke_since(&self.network, 0..2) {
+        if self.change.is_none() && self.spoke_since(id, 0..2) {
             self.change = Some("network traffic".to_owned());
         }
         self.change.clone()
@@ -100,12 +109,15 @@ impl Watch {
 
     /// Whether anything was sent out since the baseline.
     pub fn outside(&self, id: &str) -> Option<String> {
-        if id != self.id || id.is_empty() {
+        if !self.networks.iter().any(|(known, _)| known == id) {
             return Some("no such baseline".to_owned());
         }
-        Network::now()
-            .spoke_since(&self.network, 1..2)
-            .then(|| "something was sent".to_owned())
+        self.spoke_since(id, 1..2).then(|| "something was sent".to_owned())
+    }
+
+    fn spoke_since(&self, id: &str, ways: std::ops::Range<usize>) -> bool {
+        let was = self.networks.iter().find(|(known, _)| known == id);
+        was.is_none_or(|(_, was)| Network::now().spoke_since(was, ways))
     }
 }
 
