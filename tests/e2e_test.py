@@ -328,12 +328,13 @@ class Test(unittest.TestCase):
                 break
             t.read(0.1)
         self.assertEqual(set(self.machines()), {self.machine, self.now()})
-        # And it guesses again.
-        t.run("echo edit"); t.run("build", think=3); t.run("echo edit")
-        t.ran_ahead(2.5)
-        t.type("build\r"); t.until("built 4")
-        t.until("133;B;")
-        self.assertEqual(t.count("switch"), 1, t.events())
+        # And it guesses again, once what follows is what was asked here in between no longer.
+        for _ in range(2):
+            t.run("echo edit"); t.run("build", think=3)
+        t.run("echo edit"); t.ran_ahead(2.5)
+        switches = t.count("switch")
+        t.type("build\r"); t.until("built 5"); t.until("133;B;")
+        self.assertEqual(t.count("switch"), switches + 1, t.events())
 
     def test_8_a_write_at_the_very_moment_of_enter_is_never_lost(self):
         """Something in the background writes a stamp, to the screen and to a file, at about the time of Enter. A copy

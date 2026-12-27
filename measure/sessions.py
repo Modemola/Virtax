@@ -111,7 +111,7 @@ def session(kind, plain):
         t.until("133;B;", 90); t.until("\x07")
         waits.append((line, time.monotonic() - began if began else 0))
     events, status = t.events(), t.say("$?")
-    if os.environ.get("LEARNED"):
+    if not plain:
         print(open(f"{test.state}/already/{test.machine}.history").read())
     test.tearDown()
     return waits, sum(e["what"] == "switch" for e in events), sum(e["what"] == "copy" for e in events)

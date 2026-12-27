@@ -26,7 +26,7 @@ class Agent:
 
     def ask(self, line):
         self.process.stdin.write((line + "\n").encode()); self.process.stdin.flush()
-        answer = {"mark": "marked", "outside": "outside"}[line.split()[0]]
+        answer = {"mark": "marked", "outside": "outside", "cost": "cost", "pages": "pages"}[line.split()[0]]
         while (said := self.read()) and not said.startswith(answer):
             pass  # a change it spoke of before it read the order
         return said
@@ -73,6 +73,15 @@ class Test(unittest.TestCase):
         self.assertEqual(self.agent.ask("outside 2"), "outside 2 no")
         self.assertEqual(self.agent.ask("outside 3"), "outside 3 no such baseline")
         self.assertEqual(self.hold("1"), "held 1 no such baseline")  # only the last is watched for changes
+
+    def test_it_says_what_memory_costs_and_was_given(self):
+        self.start()
+        self.assertRegex(self.agent.ask("cost 4"), r"^cost 4 \d+$")
+        before, whole = map(int, self.agent.ask("pages 0").split()[2:])
+        bytearray(b"x") * (64 << 20)
+        after = int(self.agent.ask("pages 0").split()[2])
+        self.assertGreaterEqual(after - before, (64 << 20) // 4096 // 512)  # huge pages may serve many at once
+        self.assertGreater(whole, 10_000)
 
     def test_a_quiet_machine_is_the_same(self):
         self.child("while True: time.sleep(0.01)")  # it runs, but does nothing anyone could see
