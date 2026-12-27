@@ -221,6 +221,15 @@ impl World {
         })
     }
 
+    pub async fn write(&self, client: &Client, path: &str, bytes: Vec<u8>) -> Result<(), virtax::Error> {
+        let machine = client.machine(&self.machine.id);
+        machine
+            .fs()
+            .write(path, tokio_stream::once(bytes), Some(0o600), None)
+            .await
+            .map(|_| ())
+    }
+
     pub async fn shell(&self, typed: Typed) {
         let _ = self.shell.send(typed).await;
     }

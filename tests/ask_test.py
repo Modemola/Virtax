@@ -1,0 +1,197 @@
+"""`already ask` and `already mcp` on a real cluster: an agent on one side, a person's keys on the other.
+
+    ALREADY=... AGENT=... DISK=dsk_... python3 tests/ask_test.py
+"""
+import fcntl, json, os, pty, re, select, signal, struct, subprocess, tempfile, termios, threading, time, unittest
+
+import e2e_test
+from e2e_test import ALREADY, vx
+
+
+class Pane(e2e_test.Terminal):
+    """The person's side."""
+
+    def __init__(self, machine, state, *more):
+        self.log = tempfile.mktemp()
+        self.pid, self.fd = pty.fork()
+        if not self.pid:
+            os.environ["XDG_STATE_HOME"] = state
+            os.execv(ALREADY, [ALREADY, "ask", machine, "--agent", os.environ["AGENT"], "--log", self.log, *more])
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 140, 0, 0))
+        self.wrote, self.seen = b"", 0
+        self.display = e2e_test.pyte.Screen(140, 50); self.stream = e2e_test.pyte.ByteStream(self.display)
+        self.until("Ctrl-C ends", 30)
+
+    def answer(self, key, after="[y/n]"):
+        """Waits for the question, reads, and answers. What was shown since the last one."""
+        start = self.seen
+        self.until(after, 40)
+        shown = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", self.wrote[start:self.seen].decode())
+        self.read_quiet(0.5)
+        self.type(key)
+        return shown
+
+
+class Agent:
+    """The agent's side: an MCP client, as small as can be."""
+
+    def __init__(self, machine, state):
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("VIRTAX")}  # it needs no key
+        self.process = subprocess.Popen([ALREADY, "mcp", machine], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                        env={**clean, "XDG_STATE_HOME": state})
+        self.answers, self.next, self.new = {}, 0, threading.Condition()
+        threading.Thread(target=self.read, daemon=True).start()
+        self.info = self.wait(self.send("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "test", "version": "0"}))
+        self.tell("notifications/initialized")
+
+    def read(self):
+        for line in self.process.stdout:
+            message = json.loads(line)
+            with self.new:
+                if "id" in message:
+                    self.answers[message["id"]] = message
+                self.new.notify_all()
+
+    def tell(self, method, **params):
+        self.process.stdin.write(json.dumps({"jsonrpc": "2.0", "method": method, "params": params}) + "\n"); self.process.stdin.flush()
+
+    def send(self, method, **params):
+        self.next += 1
+        self.process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params}) + "\n"); self.process.stdin.flush()
+        return self.next
+
+    def wait(self, number, wait=40):
+        with self.new:
+            assert self.new.wait_for(lambda: number in self.answers, wait), f"no answer to {number}"
+            return self.answers[number]["result"]
+
+    def run(self, command, why="a test"):
+        return self.send("tools/call", name="run", arguments={"command": command, "why": why})
+
+    def said(self, number, wait=40):
+        result = self.wait(number, wait)
+        return result["content"][0]["text"], result["isError"]
+
+
+class Test(unittest.TestCase):
+    def setUp(self):
+        self.base = e2e_test.Test("test_1_right_guesses_one_after_another"); self.base._testMethodName = self._testMethodName
+        self.base.setUp(); self.machine, self.state = self.base.machine, self.base.state
+        vx("machine", "exec", self.machine, "--", "sh", "-c", "mkdir -p /shop/build; cd /shop; seq 20000 > shop.db; touch build/1.o build/2.o; sync")
+
+    def tearDown(self):
+        print(f"\n{self._testMethodName}: " + "; ".join(" ".join(str(v) for k, v in e.items() if k != "at_ms")
+              for e in self.base.terminal.events() if e["what"] in ("switch", "discard", "changed", "copy failed")), flush=True)
+        self.base.tearDown()
+
+    def open(self, *more):
+        self.base.terminal = pane = Pane(self.machine, self.state, *more)
+        return pane, Agent(self.machine, self.state)
+
+    def there(self, command):
+        """What a command says in the machine the session is in now, asked past Already."""
+        now = self.base.now() if os.path.exists(f"{self.state}/already/{self.machine}") else self.machine
+        return vx("machine", "exec", now, "--", "sh", "-c", command).strip()
+
+    def test_1_yes_keeps_it_and_no_leaves_nothing(self):
+        pane, agent = self.open()
+        self.assertEqual(agent.info["serverInfo"]["name"], "already")
+        first = agent.run("cd /shop; echo more >> shop.db; echo made > new; echo fine", "To add an order.")
+        shown = pane.answer("y")
+        for part in ("To add an order.", "it ran in a copy", "fine", "~ changes /shop/shop.db, 108.9 kB -> 108.9 kB", "+ makes /shop/new, 5 bytes"):
+            self.assertIn(part, shown)
+        text, failed = agent.said(first)
+        self.assertFalse(failed); self.assertTrue(text.startswith("fine\n[exit status 0]"), text)
+        self.assertEqual(self.there("tail -1 /shop/shop.db; cat /shop/new"), "more\nmade")
+        # The slip: there is no such directory, and it goes on where it is, which is where the last command ended.
+        second = agent.run("cd bulid; rm -rf *", "To clean up.")
+        shown = pane.answer("n")
+        self.assertRegex(shown, r"- removes 4 files, 108\.9 kB: /shop/shop\.db")
+        pane.until("what should the agent know?"); pane.type("a typo: buildx\x7f\r")
+        text, failed = agent.said(second)
+        self.assertTrue(failed)
+        self.assertIn("The person said no, and says: a typo: build\nNothing was changed", text)
+        self.assertIn("- removes 4 files", text)
+        self.assertEqual(self.there("ls /shop"), "build\nnew\nshop.db")
+        third = agent.run("cd build && rm -rf * && cd .. && ls; exit 3"); pane.answer("y")
+        text, failed = agent.said(third)
+        self.assertTrue(text.startswith("build\nnew\nshop.db\n[exit status 3]"), text)
+        self.assertEqual(self.there("ls /shop/build"), "")
+        print("\nyes to going on:", re.findall(rb"goes on, (\d+) ms later", pane.wrote))
+        os.kill(pane.pid, signal.SIGTERM)
+        while pane.read(10): pass
+        os.waitpid(pane.pid, 0)
+        pane.read_quiet = lambda wait: time.sleep(wait)
+        self.base.leaves_nothing(e2e_test.Terminal.__new__(type("Quiet", (), {"read": lambda s, w: time.sleep(w), "events": lambda s: []})))
+
+    def test_2_what_needs_the_network_runs_after_the_yes(self):
+        pane, agent = self.open()
+        reach = "python3 -c \"import socket; socket.create_connection(('1.1.1.1', 443), 3); print('reached')\" && echo once >> /shop/log"
+        first = agent.run(reach)
+        self.assertIn("it needs the network", pane.answer("y"))
+        text, failed = agent.said(first)
+        self.assertTrue(text.startswith("reached\n[exit status 0]"), text)
+        self.assertIn("+ makes /shop/log", text)
+        self.assertEqual(self.there("cat /shop/log"), "once")
+        self.assertEqual(pane.count("switch"), 0)
+        second = agent.run(reach); self.assertIn("run it?", pane.answer("n")); pane.type("\r")
+        self.assertTrue(agent.said(second)[1])
+        self.assertEqual(self.there("cat /shop/log"), "once")
+
+    def test_3_a_yes_is_only_to_what_was_seen(self):
+        pane, agent = self.open()
+        first = agent.run("sleep 1; cat /shop/price; rm /shop/price", "To take the price.")
+        vx("machine", "exec", self.machine, "--", "true")
+        pane.type("yyy")  # before there was anything to see
+        pane.until("[y/n]"); pane.type("y")  # too soon to have read it
+        pane.read_quiet(1)
+        self.assertNotIn(first, agent.answers)
+        # What it would do is another thing now.
+        vx("machine", "exec", self.machine, "--", "sh", "-c", "echo 100 > /shop/price")
+        shown = pane.answer("y")
+        self.assertIn("your machine changed since", shown); self.assertIn("removes 1 file, 4 bytes: /shop/price", shown)
+        self.assertTrue(agent.said(first)[0].startswith("100\n[exit status 0]"))
+
+    def test_4_only_changes_are_asked_about(self):
+        pane, agent = self.open("--only-changes")
+        text, failed = agent.said(agent.run("cd /shop; wc -l < shop.db"))
+        self.assertTrue(text.startswith("20000\n[exit status 0]") and not failed, text)
+        self.assertNotIn(b"[y/n]", pane.wrote)
+        # Where it went is kept. What runs on, and what tried to get out, is asked about.
+        second = agent.run("pwd; sleep 1000 &")
+        self.assertIn("leaves running: sleep", pane.answer("y"))
+        self.assertTrue(agent.said(second)[0].startswith("/shop\n"))
+        self.assertIn("sleep", self.there("cat /proc/[0-9]*/comm"))
+        third = agent.run("python3 -c \"import socket; socket.create_connection(('1.1.1.1', 443), 3)\"")
+        self.assertIn("it needs the network", pane.answer("n")); pane.type("\r"); agent.said(third)
+
+    def test_5_either_side_goes_away(self):
+        pane, agent = self.open()
+        first = agent.run("rm /shop/shop.db"); pane.until("[y/n]", 40)
+        agent.tell("notifications/cancelled", requestId=first)
+        pane.until("thrown away"); pane.read_quiet(0.5); pane.type("y")
+        # One that never ends: no is an answer while it runs.
+        second = agent.run("sleep 1000"); pane.until("trying it in a copy... 5"); pane.type("n")
+        self.assertIn("The person said no.", agent.said(second)[0])
+        third = agent.run("rm /shop/shop.db"); pane.until("[y/n]", 40)
+        os.kill(pane.pid, signal.SIGKILL); os.waitpid(pane.pid, 0)
+        self.assertIn("closed `already ask`", agent.said(third)[0])
+        self.assertIn("Nobody is there to say yes", agent.said(agent.run("ls"))[0])
+        self.assertNotIn(first, agent.answers)
+        # The pane is opened again, over the socket the killed one left.
+        self.base.terminal = pane = Pane(self.machine, self.state)
+        fourth = agent.run("wc -l < /shop/shop.db"); pane.answer("y")
+        self.assertTrue(agent.said(fourth)[0].startswith("20000\n"))
+        self.base.leaves_nothing(pane)
+
+    def test_6_a_command_that_ends_the_machine(self):
+        pane, agent = self.open()
+        first = agent.run("kill -9 $PPID; sleep 1")
+        self.assertIn("could not be tried, or the copy did not survive it", pane.answer("n")); pane.type("\r")
+        self.assertTrue(agent.said(first)[1])
+        second = agent.run("echo still here"); pane.answer("y")
+        self.assertTrue(agent.said(second)[0].startswith("still here\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
