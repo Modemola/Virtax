@@ -77,6 +77,8 @@ pub enum Why {
     OtherCommand,
     /// Enter came before the copy had started the command.
     TooLate,
+    /// It still runs, and would end sooner if it were begun anew in the original.
+    TooSlow,
     /// The original changed.
     Changed,
     /// The copy tried to reach the outside.
@@ -420,6 +422,14 @@ impl Brain {
                 self.pass(Why::OtherCommand);
             }
             Some(guess) if guess.stage != Stage::Running => self.pass(Why::TooLate),
+            Some(guess)
+                if guess.ended.is_none()
+                    && !self
+                        .history
+                        .ends_sooner(&guess.line, self.now.saturating_sub(guess.began)) =>
+            {
+                self.pass(Why::TooSlow);
+            }
             Some(guess) => {
                 enter.held = true;
                 self.do_.push(Action::Hold(guess.id));
