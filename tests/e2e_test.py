@@ -77,12 +77,12 @@ class Terminal:
         """Waits until the copy made last has run its command for so many seconds."""
         end = time.monotonic() + wait
         while time.monotonic() < end:
-            last = [e for e in self.events() if "copy" in e][-1:]
+            last = [e for e in self.events() if "copy" in e and e["what"] != "warm"][-1:]
             if last and last[0]["what"] == "ahead":
                 until = time.monotonic() + needs
                 while time.monotonic() < until:
                     self.read(until - time.monotonic())
-                if [e for e in self.events() if "copy" in e][-1:] == last:
+                if [e for e in self.events() if "copy" in e and e["what"] != "warm"][-1:] == last:
                     return
             self.read(0.02)
         raise AssertionError(f"no copy ran ahead: {self.events()}")
@@ -115,7 +115,7 @@ class Test(unittest.TestCase):
     def setUp(self):
         self.state = tempfile.mkdtemp()
         disk = identity("dsk", vx("disk", "copy", DISK))
-        self.network = identity("net", vx("network", "create", "--name", self._testMethodName[-40:].replace("_", "-")))
+        self.network = identity("net", vx("network", "create", "--name", self._testMethodName[:30].strip("_").replace("_", "-")))
         self.machine = identity("mch", vx("machine", "create", disk, "--name", "e2e", "--cpus", "2", "--memory", "1G",
                                           "--net", f"eth0={self.network}", "--", "sleep", "infinity"))
         for _ in range(100):
