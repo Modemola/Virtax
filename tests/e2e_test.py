@@ -147,6 +147,7 @@ class Test(unittest.TestCase):
         t.until("133;B;1\x07", 30)
         t.run("cd /root; secret=$RANDOM$RANDOM; n=0; sleep 1000 & ")
         t.run(build.replace("\n", "\x16\n"))
+        t.secret, t.shell = t.say("$secret"), t.say("$$")
         t.run("echo edit"); t.run("build"); t.run("echo edit")
         return t
 
@@ -155,10 +156,8 @@ class Test(unittest.TestCase):
 
     def test_1_right_guesses_one_after_another(self):
         t = self.open()
-        secret, pid = t.say("$secret"), t.say("$$")
         waited = []
         for number in range(2, 5):
-            t.run("echo edit")
             t.ran_ahead(2.4)
             switches = t.count("switch")
             t.type("build")
@@ -167,10 +166,13 @@ class Test(unittest.TestCase):
             waited.append(t.until(f"built {number}"))
             t.until("133;B;"); t.until("\x07")
             self.assertEqual(t.count("switch"), switches + 1, t.events())
+            t.run("echo edit")
         print("\nEnter to result, a command of 2 s:", ", ".join(f"{w * 1000:.0f} ms" for w in waited))
         self.assertLess(max(waited), 0.5)
+        # Each answer is on the screen once.
+        self.assertEqual([line for line in t.lines() if line.startswith("built")], [f"built {n}" for n in range(1, 5)])
         # The same shell with the same memory, and each command ran once.
-        self.assertEqual(t.say("$secret $$ $n $PWD"), f"{secret} {pid} 4 /root")
+        self.assertEqual(t.say("$secret $$ $n $PWD"), f"{t.secret} {t.shell} 4 /root")
         self.assertEqual(t.say('"$(cat built)"'), "built 1\nbuilt 2\nbuilt 3\nbuilt 4")
         self.assertIn("sleep 1000", t.say('"$(jobs)"'))
         # Where it goes on, and what became of the machine it began in.
@@ -179,7 +181,6 @@ class Test(unittest.TestCase):
         # The way out is open again.
         reach = "python3 -c \"import socket; socket.create_connection(('1.1.1.1',443),5); print('reached')\""
         self.assertEqual(t.say(f"\"$({reach})\""), "reached")
-        self.assertEqual(sum(line.count("built 4") for line in t.lines()), 2, t.lines())
 
     def test_2_a_wrong_guess_leaves_no_trace(self):
         t = self.open()
@@ -236,11 +237,17 @@ class Test(unittest.TestCase):
         t.ran_ahead(2.5)
         t.type("build\r"); t.until("built 2"); t.until("133;B;"); t.until("\x07")
         self.assertEqual(t.count("switch"), 1, t.events())
-        secret = t.say("$secret")
+        secret = t.secret
         os.kill(t.pid, signal.SIGKILL); os.waitpid(t.pid, 0)
         self.terminal = t = Terminal(self.machine, self.state)
-        t.until("133;B;")  # the prompt is drawn again
+        t.until("built 2"); t.until("133;B;"); t.until("\x07")  # the screen is drawn again
         self.assertEqual(t.say("$secret $n"), f"{secret} 2")
+        # And it guesses again.
+        t.run("echo edit"); t.run("build"); t.run("echo edit")
+        t.ran_ahead(2.5)
+        t.type("build\r"); t.until("built 4")
+        t.until("133;B;")
+        self.assertEqual(t.count("switch"), 1, t.events())
 
 
 if __name__ == "__main__":
