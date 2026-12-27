@@ -81,7 +81,7 @@ class Test(unittest.TestCase):
         self.start()
         self.assertEqual(self.agent.ask("seen 1"), "files 1")  # nothing to compare with
         self.assertEqual(self.agent.ask("look 1"), "looked 1")
-        self.assertEqual(self.agent.ask("seen 1"), "files 1 0 0 0 0 0 0")
+        self.assertEqual(self.agent.ask("seen 7"), "files 7 0 0 0 0 0 0")  # not the number of the last mark
         open(f"{self.dir}/gone", "w").write("y" * 500); open(f"{self.dir}/a/same", "w").write("s")
         self.agent.ask("look 2")
         os.remove(f"{self.dir}/gone"); open(f"{self.dir}/a/b/file", "w").write("x" * 10)

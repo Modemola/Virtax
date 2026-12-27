@@ -124,9 +124,9 @@ fn main() -> io::Result<()> {
                 }
                 (Some("seen"), Some(id)) => {
                     let now = look::Look::new(&root, watch.shell());
-                    let id = watch.id().to_owned();
+                    let mark = watch.id().to_owned();
                     // Learns what Virtax did, too; a change found is kept, and told below.
-                    let _ = watch.change(&id, false);
+                    let _ = watch.change(&mark, false);
                     match look.take() {
                         Some(was) => say(&format!("files {id} {}", now.since(&was, watch.files()))),
                         None => say(&format!("files {id}")),
