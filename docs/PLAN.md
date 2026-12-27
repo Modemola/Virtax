@@ -54,3 +54,19 @@ useless makes all after it so.
 
 Holding a guessed command at the network until Enter (it is thrown away for now), guessing two
 different commands at once, and shells other than bash.
+
+## What comes next, in this order
+
+| Day | What | Done when |
+|---|---|---|
+| 28 Dec | **Know the person from the start.** Read the shell's own history, and keep what was learned (order, times, pauses) from one session to the next. | The first command of a new session can be guessed |
+| 28 Dec | **Realistic sessions.** Several kinds of work with natural pauses and wrong guesses, against a plain terminal. All waiting counts, also what copies cost. | A total for each kind, also where it loses. It decides whom this is for: people, or coding agents |
+| 29 Dec | **Show the guess.** At the prompt, in grey: the command, whether it is done, how it ended and its last line. One key takes it; any other key and it is gone. | Tested on a cluster, and the screen is never left wrong |
+| 29 Dec | A first hand-in, to be safe | Handed in |
+| 30 Dec | **Easy to try, hard to break.** Built programs to download, one command that runs the demo, and copies left by a killed program cleared at the next start. The names a machine is found by on its network go with the switch. | It works on a clean host by the README alone; kill tests pass |
+| 31 Dec | **One large piece, chosen by the sessions of 28 Dec:** hold a guess at the network until Enter, or a way in for coding agents. | It has its end-to-end tests by the end of the day, or it is left out |
+| 1 Jan | Measurements on a real server if there is one, README, video, second hand-in | Handed in |
+| 2 Jan | Fixes only, last hand-in well before 22:59 UTC | Handed in |
+
+Left out unless time is left: sharing memory in larger pieces in the Virtax kernel module, and going back to the machine
+as it was before a command.
