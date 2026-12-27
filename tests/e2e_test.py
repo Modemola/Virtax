@@ -202,7 +202,7 @@ class Test(unittest.TestCase):
         self.assertEqual(t.say('"$(cat news)" $n'), "kept 2")
 
     def test_4_a_guess_that_reaches_out_is_not_used(self):
-        t = self.open(build="build() { python3 -c \"import socket; socket.create_connection(('1.1.1.1',443),1)\" 2>/dev/null"
+        t = self.open(build="build() { sleep 0.4; python3 -c \"import socket; socket.create_connection(('1.1.1.1',443),1)\" 2>/dev/null"
                             " && r=reached || r=cut-off; n=$((n+1)); echo built $n $r; }")
         t.ran_ahead(2)
         t.type("build\r")
@@ -281,30 +281,41 @@ class Test(unittest.TestCase):
         self.assertEqual(t.say('"$(sort -u built | wc -l) $(wc -l < built)" $n'), f"{tries + 1} {tries + 1} {tries + 1}")
         self.assertEqual((used[:3], used[-3:]), ([1] * 3, [0] * 3), "used before the write, and not after it")
 
-    def test_9_how_fast_a_machine_is_after_a_switch(self):
-        """Not a promise, a measure: the same work before a switch and right after it."""
+    def slowdown(self, warm):
+        os.environ["ALREADY_WARM"] = warm
         self.terminal = t = Terminal(self.machine, self.state)
+        del os.environ["ALREADY_WARM"]
         t.until("133;B;1\x07", 30)
-        t.run("cd /root; measure() { python3 measure.py; }; build() { sleep 0.5; echo built; }")
         vx("machine", "fs", "write", self.machine, "/root/measure.py", give=b"""
-import os, time
+import os, random, sqlite3, time
 def took(work):
     began = time.monotonic(); work(); return f"{time.monotonic() - began:.2f}"
-def disk():
-    with open("big", "wb") as out: out.write(bytes(1 << 20) * 100); os.fsync(out.fileno())
-print("processor", took(lambda: sum(range(20_000_000))), "memory", took(lambda: bytearray(b"x") * (300 << 20)), "disk", took(disk), "s;")
+def files():
+    with open("big", "wb") as out:
+        for _ in range(100): out.write(bytes(1 << 20))
+def database():
+    db = sqlite3.connect("shop.db"); random.seed(1)
+    db.execute("drop table if exists orders"); db.execute("create table orders (id integer primary key, cents int)")
+    db.executemany("insert into orders (cents) values (?)", ((random.randrange(100, 90000),) for _ in range(500_000))); db.commit()
+print("files", took(files), "database", took(database), "s;")
 """)
-        def measure():
-            t.type("measure\r"); t.until("processor"); start = t.seen; t.until("s;")
-            print("   processor" + t.wrote[start:t.seen].decode()); t.until("133;B;"); t.until("\x07")
-        print("\nbefore a switch:")
-        for _ in range(3):
-            measure()
-        t.run("echo edit"); t.run("build"); t.run("echo edit"); t.ran_ahead(1.5); t.run("build")
+        t.run("cd /root; measure() { python3 measure.py; }; build() { sleep 0.5; echo built; }")
+        def measure(number):  # another line each time, so that none is run ahead
+            t.type(f"measure {number}\r"); t.until("files"); start = t.seen; t.until("s;")
+            said = "files" + t.wrote[start:t.seen].decode(); t.until("133;B;"); t.until("\x07")
+            return said
+        before = [measure(n) for n in range(3)]
+        t.run("echo edit"); t.run("build"); t.run("echo edit"); t.ran_ahead(5); t.run("build")
         self.assertEqual(t.count("switch"), 1, t.events())
-        print("after it:")
-        for _ in range(3):
-            measure()
+        after = [measure(n) for n in range(3, 6)]
+        print(f"\nwarm {warm} MiB. before a switch: {before[1:]}\n   right after it: {after}")
+
+    def test_9_how_fast_a_machine_is_after_a_switch_warmed(self):
+        """Not a promise, a measure: the same work before a switch and after it."""
+        self.slowdown("1024")
+
+    def test_9_how_fast_a_machine_is_after_a_switch_cold(self):
+        self.slowdown("0")
 
 
 if __name__ == "__main__":

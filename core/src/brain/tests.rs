@@ -31,6 +31,7 @@ fn at_prompt() -> (Brain, Vec<Action>) {
         let _ = brain.on(prompt(n + 1));
         let _ = brain.on(typed(&format!("{line}\r")));
         assert!(entered(&brain.on(shown(&says(n + 1, line)))));
+        brain.at((n + 1) * 1000);
         last = brain.on(prompt(n + 2));
     }
     (brain, last)
@@ -66,6 +67,24 @@ fn a_right_guess_takes_over_where_the_original_stopped() {
     assert!(screen(&taken).contains("ok\r\n$ "));
     assert!(!screen(&taken).contains("redraw"));
     assert!(!entered(&taken), "the command is not run twice");
+}
+
+#[test]
+fn a_copy_that_is_done_is_warmed_once_and_its_time_is_learned() {
+    let mut brain = running();
+    brain.at(3100);
+    let done = brain.on(Event::CopyShown(1, "\x1b]133;D;0\x07".into()));
+    assert_eq!(done, [Action::Warm(1)]);
+    assert!(brain.on(Event::CopyShown(1, "\x1b]133;D;0\x07".into())).is_empty());
+    let _ = brain.on(typed("test\r"));
+    let _ = brain.on(shown(&says(4, "test")));
+    let _ = brain.on(Event::Held(1, true));
+    let _ = brain.on(Event::CopyKept(1, true));
+    // `test` took 100 ms this time: after the next `edit` it is not worth a copy.
+    let _ = brain.on(typed("edit\r"));
+    let _ = brain.on(shown(&says(5, "edit")));
+    let next = brain.on(prompt(6));
+    assert!(!next.iter().any(|a| matches!(a, Action::Fork(_))), "{next:?}");
 }
 
 #[test]
