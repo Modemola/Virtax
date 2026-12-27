@@ -43,6 +43,8 @@ impl Ran {
 
 impl History {
     const KEPT: usize = 2000;
+    /// Making a copy takes about so long.
+    const COPYING: f64 = 300.0;
     /// Winning less than this is not worth a copy.
     const WORTH: f64 = 300.0;
     /// After so many commands one that needed the network is tried again.
@@ -136,58 +138,58 @@ impl History {
         }
     }
 
-    /// What comes after the lines given, were those of `ahead` given too. Some, only if that or something at most
-    /// `steps` steps from there is worth a copy, and all up to it is likelier right than wrong.
+    /// What comes after the lines given, were those of `ahead` given too. Some, only if that, or the steps from
+    /// there on to one at most `steps` away, should come sooner altogether, and all of them are likelier right than wrong.
     ///
     /// `ahead` has run already; the person has been at the prompt for `waited` milliseconds.
     #[must_use]
     pub fn next(&self, ahead: &[&str], steps: usize, waited: u64) -> Option<&str> {
         let before = self.lines.iter().rev().take(2).rev().map(|it| it.line.as_str());
         let mut path: Vec<&str> = before.collect();
-        // How long until the Enter of the step looked at. Unknown is taken for long: that is how it gets known.
-        let mut until = Some(0);
-        let mut pauses = |given: &Given, first: bool| {
-            let pause = given.pause.map(|it| it.saturating_sub(if first { waited } else { 0 }));
-            until = until.zip(pause).map(|(until, pause)| until + pause);
-            until
-        };
+        let before_ahead = path.len();
+        // Both from the prompt on: when the person is done with a step if all goes on as thought, and when its copy is.
+        // A pause nobody knows is taken for long: that is how it gets known.
+        let (mut person, mut copy) = (0.0_f64, waited as f64);
+        let pause = |given: &Given| given.pause.map_or(f64::INFINITY, |it| it as f64);
         for (at, line) in ahead.iter().enumerate() {
-            pauses(self.follows(&path)?.0, at == 0);
+            person += pause(self.follows(&path)?.0);
+            if at == 0 {
+                person = person.max(waited as f64);
+            }
             path.push(line);
         }
-        let (mut first, mut odds) = (None, 1.0);
+        let slower = self.slower();
+        let (mut first, mut odds, mut won) = (None, 1.0, 0.0);
         for step in 0..steps {
             let (given, right) = self.follows(&path)?;
             odds *= right;
-            if odds < 0.5 || !fit(&given.line) || self.reaching.contains_key(&given.line) {
+            if odds < 0.5 || !fit(&given.line) || waits(&given.line) || self.reaching.contains_key(&given.line) {
                 return None;
             }
-            let until = pauses(given, step == 0 && ahead.is_empty());
             let first = *first.get_or_insert(given.line.as_str());
-            if self.wins(&given.line, until) {
+            let (plainly, ahead) = match self.takes(&given.line) {
+                (None, None) if quick(&given.line) => (0.0, 0.0),
+                // Never timed: worth finding out.
+                (None, None) => return Some(first),
+                (Some(plainly), None) => (plainly, plainly * slower),
+                (None, Some(ahead)) => (ahead / slower, ahead),
+                // It takes no longer plainly than it did in a copy; if that says so, it has become quicker since.
+                (Some(plainly), Some(ahead)) => (plainly.min(ahead), ahead),
+            };
+            let mut enter = person + pause(given);
+            if step == 0 && path.len() == before_ahead {
+                enter = enter.max(waited as f64);
+            }
+            copy += Self::COPYING + ahead;
+            person = enter.max(copy);
+            // An early step may lose what a later one wins; what counts is all of it.
+            won += plainly - if enter.is_infinite() { 0.0 } else { person - enter };
+            if won * odds >= Self::WORTH {
                 return Some(first);
             }
             path.push(&given.line);
         }
         None
-    }
-
-    /// Whether a line should come sooner for being run ahead, when its Enter comes in so many milliseconds.
-    fn wins(&self, line: &str, until: Option<u64>) -> bool {
-        if waits(line) {
-            return false;
-        }
-        let (plainly, ahead) = self.takes(line);
-        let slower = self.slower();
-        let Some(plainly) = plainly.or(ahead.map(|it| it / slower)) else {
-            // Never timed: worth finding out, but for what is known to be quick.
-            return !quick(line);
-        };
-        let ahead = ahead.unwrap_or(plainly * slower);
-        // It takes no longer plainly than it did in a copy; if that says so, it has become quicker since.
-        let plainly = plainly.min(ahead);
-        let waits = until.map_or(0.0, |until| (ahead - until as f64).max(0.0));
-        plainly - waits >= Self::WORTH
     }
 
     /// How long a line took last, plainly and in a copy. If it never ran undisturbed, what is known is better than nothing.
@@ -472,5 +474,26 @@ mod tests {
         assert_eq!(history.next(&[], 1, 0), None);
         history.add("vim a.c", Some(5000));
         assert_eq!(history.next(&[], 1, 0), Some("make"));
+    }
+
+    #[test]
+    fn a_step_that_loses_more_than_the_next_one_wins_is_not_made() {
+        let mut history = History::default();
+        for (line, pause, ran) in [
+            ("migrate", 3000, Ran::Ahead(5400)),
+            ("restore", 900, Ran::Plainly(2200)),
+            ("edit", 1000, Ran::Plainly(5)),
+            ("restore", 900, Ran::Ahead(8500)),
+            ("migrate", 3000, Ran::Plainly(5400)),
+            ("edit", 1000, Ran::Plainly(5)),
+        ] {
+            history.add(line, Some(pause));
+            history.ran(ran);
+        }
+        // `restore` comes 5.7 s later than plainly, and `migrate` wins its 5.4 at the most.
+        assert_eq!(history.next(&[], 3, 0), None);
+        // With 6 s before it the two win.
+        history.lines[3].pause = Some(6000);
+        assert_eq!(history.next(&[], 3, 0), Some("restore"));
     }
 }

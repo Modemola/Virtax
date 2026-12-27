@@ -19,7 +19,7 @@ jobs:
   whole:
     strategy:
       fail-fast: false
-      matrix: { part: [shown, scenarios, chain, moment, slowdown, demo, demo-2, demo-3, try, session-test, session-compile, session-data, session-look] }
+      matrix: { part: [shown, scenarios, chain, moment, slowdown, demo, demo-2, demo-3, try, session-test, session-compile, session-data, session-look, session-test-2, session-compile-2, session-data-2, session-test-3, session-compile-3, session-data-3] }
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -49,7 +49,7 @@ jobs:
             python3 tests/e2e_test.py -k test_c3 -k test_c4 > two.txt 2>&1 & two=$!
             wait $one || bad=1; wait $two || bad=1; cat one.txt two.txt; exit ${bad:-0} ;;
           moment) python3 tests/e2e_test.py -k test_8; exit ;;
-          session-*) python3 measure/sessions.py ${PART#session-}; exit ;;
+          session-*) kind=${PART#session-}; python3 measure/sessions.py ${kind%-*}; exit ;;
           shown) python3 tests/e2e_test.py -k test_a; exit ;;
           try) python3 tests/try_test.py; exit ;;
           slowdown) python3 tests/e2e_test.py -k test_9; exit ;;

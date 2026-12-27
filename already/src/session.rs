@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use already_core::brain::{Action, Brain, CopyId, Event, Timer};
 use already_core::guess::History;
+use already_core::marks::{ASK, CLEAR};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
@@ -164,6 +165,12 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
         history,
         std::env::var_os("ALREADY_HIDE").is_some(),
     );
+    if again {
+        brain.replay();
+        session
+            .act(Action::After(REPLAY.as_millis() as u64, Timer::Replayed))
+            .await?;
+    }
     let why = loop {
         let event = tokio::select! {
             typed = keys.recv() => match typed {
@@ -344,6 +351,10 @@ impl Session {
                 }
             }
             Action::TypeInCopy(id, bytes) => {
+                if let Some(line) = bytes.strip_prefix(CLEAR).and_then(|it| it.strip_suffix(ASK)) {
+                    let line = String::from_utf8_lossy(line).into_owned();
+                    self.note("typed", &format!(",\"copy\":{id},\"line\":{line:?}"));
+                }
                 if bytes == b"\r" {
                     self.runs.insert(
                         id,

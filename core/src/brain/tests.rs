@@ -628,3 +628,18 @@ fn only_the_answer_given_after_enter_counts() {
     );
     assert_eq!(brain.on(Event::CopyKept(1, true))[0], Action::Adopt(1));
 }
+
+#[test]
+fn a_screen_shown_again_is_not_a_session() {
+    let (mut brain, _) = at_prompt();
+    let _ = brain.on(Event::Changed(1));
+    brain.replay();
+    for n in 1..=4 {
+        let _ = brain.on(shown(&format!("\x1b]133;D;0\x07$ \x1b]133;B;{n}\x07")));
+    }
+    assert!(brain.chain.is_empty());
+    assert_eq!(
+        brain.on(Event::Timer(Timer::Replayed)),
+        [Action::Fork { copy: 2, of: 0 }]
+    );
+}
