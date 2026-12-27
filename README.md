@@ -1,6 +1,6 @@
 # Already
 
-A terminal for [virtax](https://github.com/boxd-sh/virtax) machines that has often run your next command before you
+A terminal for [virtax](https://github.com/boxd-sh/virtax) machines that has often run your next commands before you
 press Enter.
 
 At each prompt it guesses what you will type, makes a copy of the whole running machine, and runs the guess there. When
@@ -8,12 +8,23 @@ you press Enter and the guess was right, your terminal goes on in the copy, wher
 shell with the same variables, jobs and files, and the result on the screen. When the guess was wrong, or anything in
 your machine changed in the meantime, the copy is thrown away and the command runs as in any terminal.
 
+It goes on from there: when the guess is done, the copy is itself copied and the command after it runs in that one, up to
+three ahead. Each Enter moves you one machine along.
+
 Because it is the machine that is copied, it works for commands that *change* things: a migration, a build, a restart.
 
 ![The same work in a plain terminal and with Already](demo/already.gif)
 
-The keys and pauses are scripted (`demo/record.py`) and the same on both sides; machine, database and times are real.
-Watch `migrate.py`. How much is won depends on how long the person thinks: here 6 s before each migration.
+The keys and pauses are scripted (`demo/record.py`) and the same on both sides; machine, database and times are real. A
+round is three commands (restore a database, migrate it, report on it), given after a pause of 12 s and then 1 s apart.
+It is done twice: in the first round Already has seen the commands only once. All waiting added up, on three machines of
+GitHub's; the recording is the first:
+
+| | plain terminal | one step ahead | three steps ahead |
+|---|---|---|---|
+| 1 | 16.2 s | 13.3 s | 6.6 s |
+| 2 | 17.9 s | 13.4 s | 6.6 s |
+| 3 | 17.4 s | 13.9 s | 14.1 s |
 
 ## Two promises
 
@@ -37,12 +48,15 @@ name again to come back to the session.
 
 ## What it does not do
 
-- **A copy is not free.** Machines share their memory after one is made, and the first write to each page of 4 KiB is
-  slow: on our test machines (GitHub's, themselves virtual) the first 100 MB written after a switch took 0.5 s and not
-  0.1 s. So a copy is made only for a guess that took 0.3 s or more last time and is right at least half the time.
-- A command runs slower in the copy than it would have in your machine. Press Enter before it is done, and you wait for
-  what is left.
-- It guesses one command, the one that followed the last one before. It guesses nothing it has not seen in the session.
+- **A copy is not free.** Machines share their memory after one is made, and the first write to each page of 4 KiB leaves
+  the machine: 16 to 23 µs each on our test machines, so work that touches much memory runs up to three times as long in a
+  copy. These are machines within GitHub's machines, where leaving one costs 6 to 18 times what it costs on the server
+  itself (`spike/cost.c`), so we expect far less on a server of your own; we have not had one to measure it on.
+- So Already learns how long each command takes in a copy and otherwise, and how long you pause before it, and makes a copy
+  only for what should then come at least 0.3 s sooner. If you never pause, it does nothing. If your machine is never at
+  rest, it soon stops trying.
+- It guesses what followed the last command or two before. It guesses nothing it has not seen in the session.
+- Each step ahead is a machine that runs, up to three at once; `ALREADY_STEPS=1` keeps it to one.
 - A guess that needs the network runs only when you press Enter.
 - A command that asks for the time gives the time it was run ahead.
 - After a switch the machine has another identity and another address, and connections from outside are gone. Whatever
