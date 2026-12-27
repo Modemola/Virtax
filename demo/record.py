@@ -108,8 +108,8 @@ def record_changed():
             t.read(end - time.monotonic())
     t.until("133;B;1\x07", 30)
     t.run("cd /root; PS1=${PS1//'\\u@\\h:\\w'/shop}")
-    for line in (*LOOP, *LOOP[:2]):
-        t.run(line)
+    for line in (*LOOP[:2], *("python3 report.py", "ls") * 3):
+        t.run(line, think=1)
     frames.append([at(), "o", "\x1b[2J\x1b[Hshop# "]); frames.append([at(), "m", "start"])
     shows("best 2026-03"); pause(3)
     frames.append([at(), "m", "order"])
