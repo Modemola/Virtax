@@ -21,9 +21,14 @@ const EVENTS: u32 = libc::IN_MODIFY
 /// What the kernel makes up, and Already's own directory.
 const NOT: [&str; 4] = ["proc", "sys", "dev", ".already"];
 
+/// What Virtax's own init writes when it gives a machine its name and its name servers, then moves in place. It does so in
+/// each copy as it starts, so it tells nothing of what the person's programs do.
+const VIRTAX: [&str; 3] = ["hostname.virtax", "hosts.virtax", ".resolv.conf.virtax"];
+
 pub struct Files {
     fd: OwnedFd,
     root: PathBuf,
+    etc: PathBuf,
     names: HashMap<i32, PathBuf>,
     /// A directory could not be watched, so nothing can be promised.
     blind: Option<String>,
@@ -42,6 +47,7 @@ impl Files {
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
         let mut files = Self {
             fd,
+            etc: root.join("etc"),
             root,
             names: HashMap::new(),
             blind: None,
@@ -93,6 +99,7 @@ impl Files {
     /// Reads all events there are; the first, in words. New directories are watched from here on.
     pub fn changed(&mut self) -> Option<String> {
         let mut first = None;
+        let mut by_virtax = None;
         let mut buffer = vec![0_u8; 64 * 1024];
         loop {
             // SAFETY: the buffer is valid for its length.
@@ -104,6 +111,7 @@ impl Files {
             while at < got as usize {
                 let number = |from: usize| u32::from_ne_bytes(buffer[from..from + 4].try_into().unwrap_or_default());
                 let (watch, mask, length) = (number(at) as i32, number(at + 4), number(at + 12) as usize);
+                let cookie = number(at + 8);
                 let name = &buffer[at + 16..at + 16 + length];
                 let name = &name[..name.iter().position(|b| *b == 0).unwrap_or(name.len())];
                 at += 16 + length;
@@ -120,6 +128,15 @@ impl Files {
                     continue;
                 }
                 if directory == &self.root && NOT.iter().any(|not| name == not.as_bytes()) {
+                    continue;
+                }
+                if directory == &self.etc && VIRTAX.iter().any(|it| name == it.as_bytes()) {
+                    if mask & libc::IN_MOVED_FROM != 0 {
+                        by_virtax = Some(cookie);
+                    }
+                    continue;
+                }
+                if mask & libc::IN_MOVED_TO != 0 && by_virtax.is_some_and(|it| it == cookie) {
                     continue;
                 }
                 first.get_or_insert_with(|| format!("file {}", path.display()));

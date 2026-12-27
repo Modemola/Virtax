@@ -100,6 +100,16 @@ class Test(unittest.TestCase):
                 way()
                 self.assertIn("file " + self.dir, self.hold(number))
 
+    def test_the_name_virtax_gives_is_no_change_but_an_edit_of_the_same_file_is(self):
+        os.makedirs(f"{self.dir}/etc")
+        self.start()
+        for name in ("hostname", "hosts"):
+            open(f"{self.dir}/etc/{name}.virtax", "w").write("copy")
+            os.rename(f"{self.dir}/etc/{name}.virtax", f"{self.dir}/etc/{name}")
+        self.assertEqual(self.hold(), "held 1 same")
+        open(f"{self.dir}/etc/hosts", "a").write("127.0.0.1 mine")
+        self.assertIn("etc/hosts", self.hold())
+
     def test_a_write_through_a_mapping_is_seen(self):
         child = self.child("f=open('/var/tmp/already-map','w+b'); f.truncate(4096); f.flush()\n"
                            "m=mmap.mmap(f.fileno(),4096); sys.stdin.read(1); m[0:1]=b'z'; time.sleep(60)")

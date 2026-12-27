@@ -43,6 +43,8 @@ impl Ran {
 
 impl History {
     const KEPT: usize = 2000;
+    /// So much of a win is counted on.
+    const SURE: f64 = 0.7;
     /// Making a copy takes about so long.
     const COPYING: f64 = 300.0;
     /// Winning less than this is not worth a copy.
@@ -183,13 +185,33 @@ impl History {
             copy += Self::COPYING + ahead;
             person = enter.max(copy);
             // An early step may lose what a later one wins; what counts is all of it.
-            won += plainly - if enter.is_infinite() { 0.0 } else { person - enter };
+            let wins = plainly - if enter.is_infinite() { 0.0 } else { person - enter };
+            // What is lost is lost at the next Enter; what is won lies further off, and is only thought.
+            won += if wins > 0.0 { wins * Self::SURE } else { wins };
             if won * odds >= Self::WORTH {
                 return Some(first);
             }
             path.push(&given.line);
         }
         None
+    }
+
+    /// Whether a line that has run in a copy for so many milliseconds, and still does, should end sooner there than it
+    /// would if it were begun now.
+    #[must_use]
+    pub fn ends_sooner(&self, line: &str, running: u64) -> bool {
+        let running = running as f64;
+        match self.takes(line) {
+            (Some(plainly), ahead) => {
+                let mut whole = ahead.unwrap_or(plainly * self.slower());
+                if running >= whole {
+                    // It takes longer than it ever did: as much again is as good a guess as any.
+                    whole = running * 2.0;
+                }
+                whole - running <= plainly
+            }
+            _ => true,
+        }
     }
 
     /// How long a line took last, plainly and in a copy. If it never ran undisturbed, what is known is better than nothing.
@@ -495,5 +517,22 @@ mod tests {
         // With 6 s before it the two win.
         history.lines[3].pause = Some(6000);
         assert_eq!(history.next(&[], 3, 0), Some("restore"));
+    }
+
+    #[test]
+    fn a_copy_that_is_too_slow_is_given_up() {
+        let mut history = History::default();
+        history.add("restore", Some(900));
+        assert!(history.ends_sooner("restore", 100), "nothing is known");
+        history.ran(Ran::Plainly(2200));
+        assert!(history.ends_sooner("restore", 1000));
+        assert!(
+            !history.ends_sooner("restore", 2300),
+            "it takes long already, and nobody knows how long"
+        );
+        history.add("restore", Some(900));
+        history.ran(Ran::Ahead(8500));
+        assert!(!history.ends_sooner("restore", 1000));
+        assert!(history.ends_sooner("restore", 7000));
     }
 }
