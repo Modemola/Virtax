@@ -8,12 +8,15 @@ jobs:
   many:
     strategy:
       fail-fast: false
-      matrix: { n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }
+      matrix: { rule: [old, new], n: [1, 2, 3, 4, 5, 6] }
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env: { VIRTAX_VERSION: "0.1.22" }
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - if: matrix.rule == 'old'
+        run: git checkout 1f4cb92 -- core
       - uses: actions/cache@v4
         with: { path: "~/.cargo/registry\ntarget", key: "whole-${{ hashFiles('Cargo.lock') }}" }
       - name: Build and install virtax side by side
@@ -27,4 +30,8 @@ jobs:
           VIRTAX_API_KEY=$(cat .virtax-state/api-key); echo "::add-mask::$VIRTAX_API_KEY"; export VIRTAX_API_KEY
           export VIRTAX_API=$(cat .virtax-state/at)
           export ALREADY=$PWD/target/release/already AGENT=$PWD/target/x86_64-unknown-linux-musl/release/already-agent
-          for n in 1 2 3 4; do echo "TRY $n"; python3 tests/try_test.py 2>&1 || bad=1; done; exit ${bad:-0}
+          # A busy computer: all its processors, and its disk.
+          for n in $(seq $(($(nproc) * 2))); do (while :; do :; done) & done
+          (while :; do dd if=/dev/zero of=busy bs=1M count=600 conv=fsync 2>/dev/null; done) &
+          export LIMIT=99
+          for n in 1 2 3; do echo "TRY ${{ matrix.rule }} $n"; timeout 300 python3 tests/try_test.py 2>&1; done; kill $(jobs -p); exit 0

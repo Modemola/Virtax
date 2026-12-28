@@ -155,9 +155,14 @@ struct Enter {
     /// The copy may be used, and the original is asked never to go on. It is let go by itself after a while, in case this
     /// program is gone: had this program only been slow, what the original did since would be lost.
     condemned: bool,
+    /// It was given more time than [`ENTER_WAITS`].
+    longer: bool,
 }
 
 const ENTER_WAITS: u64 = 1_000;
+/// The most an Enter waits, when the guess is the command given and took that long: less than the original is held still
+/// before it goes on by itself.
+const ENTER_WAITS_MOST: u64 = 4_000;
 const QUIET_LEAST: u64 = 300;
 const QUIET_MOST: u64 = 60_000;
 /// From here on the machine is taken for one that does not rest, and is not copied at once at a new prompt either: a copy
@@ -272,7 +277,10 @@ impl Brain {
             Event::Resized => self.discard_all(Why::Resized),
             Event::Timer(Timer::Enter(number)) => {
                 if self.enter.as_ref().is_some_and(|enter| enter.number == number) {
-                    self.pass(Why::NoAnswer);
+                    match self.worth_waiting() {
+                        Some(more) => self.do_.push(Action::After(more, Timer::Enter(number))),
+                        None => self.pass(Why::NoAnswer),
+                    }
                 }
             }
             Event::Timer(Timer::Replayed) => {
@@ -376,6 +384,7 @@ impl Brain {
                     held: false,
                     same: false,
                     condemned: false,
+                    longer: false,
                 });
                 self.do_.push(Action::After(ENTER_WAITS, Timer::Enter(self.enters)));
                 return;
@@ -554,6 +563,20 @@ impl Brain {
             guess.asks += 1;
             self.do_.push(Action::AskCopy(id));
         }
+    }
+
+    /// How much longer to wait for a slow answer, once. The machine is slow while the next copy is made, and to run a
+    /// command of seconds again would take longer: it is worth as long as the command took. Only when what was given is
+    /// known to be the guess: any other command goes on at once.
+    fn worth_waiting(&mut self) -> Option<u64> {
+        let (enter, guess) = (self.enter.as_mut()?, self.chain.front()?);
+        if !enter.held || std::mem::replace(&mut enter.longer, true) {
+            return None;
+        }
+        let took = guess.ended.unwrap_or(self.now).saturating_sub(guess.began);
+        took.min(ENTER_WAITS_MOST)
+            .checked_sub(ENTER_WAITS)
+            .filter(|more| *more > 0)
     }
 
     /// The command runs in the original, as if there were no Already.

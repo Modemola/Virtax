@@ -209,6 +209,43 @@ fn silence_never_blocks_an_enter() {
     );
 }
 
+/// Copy 1 runs `test` for so long, and an Enter is given: what is done when no answer came for a second.
+fn unanswered(took: u64, line: &str) -> (Brain, Vec<Action>) {
+    let (mut brain, _) = at_prompt();
+    let _ = brain.on(Event::CopyReady(1));
+    let _ = brain.on(Event::CopyShown(1, says(4, "test").into_bytes()));
+    later(&mut brain, took);
+    let _ = brain.on(Event::CopyShown(
+        1,
+        b"$ test\r\n\x1b]133;C;4\x07ok\r\n\x1b]133;D;0\x07$ \x1b]133;B;5\x07".to_vec(),
+    ));
+    let _ = brain.on(typed(&format!("{line}\r")));
+    if !line.is_empty() {
+        let _ = brain.on(shown(&says(4, line)));
+    }
+    later(&mut brain, 1000);
+    let done = brain.on(Event::Timer(Timer::Enter(4)));
+    (brain, done)
+}
+
+#[test]
+fn a_slow_answer_is_waited_for_as_long_as_the_command_took() {
+    for (took, more) in [(3000, 2000), (60_000, 3000)] {
+        let (mut brain, done) = unanswered(took, "test");
+        assert_eq!(done, [Action::After(more, Timer::Enter(4))]);
+        let _ = brain.on(Event::Held(1, true));
+        assert_eq!(agreed(&mut brain, 1)[0], Action::Adopt(1));
+        // Once, and then the command runs here.
+        let (mut brain, _) = unanswered(took, "test");
+        later(&mut brain, more);
+        let late = brain.on(Event::Timer(Timer::Enter(4)));
+        assert!(late.contains(&Action::Discard(1, Why::NoAnswer)) && entered(&late));
+    }
+    // A quick one is run again sooner than waited for, and a line not known to be the guess is given at once.
+    assert!(entered(&unanswered(900, "test").1));
+    assert!(entered(&unanswered(3000, "").1));
+}
+
 #[test]
 fn an_original_that_went_on_meanwhile_is_not_left() {
     let mut brain = running();
