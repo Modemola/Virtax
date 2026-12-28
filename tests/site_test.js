@@ -9,7 +9,7 @@ const server = http.createServer((ask, give) => {
 
 (async () => {
   await new Promise(done => server.listen(0, "127.0.0.1", done));
-  const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] }), problems = [];
+  const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--font-render-hinting=none"] }), problems = [];
   const open = async (options = {}, before) => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...options }), page = await context.newPage();
     page.on("pageerror", error => problems.push(String(error))); page.on("response", it => it.status() > 399 && !it.url().includes("favicon") && problems.push(it.url()));
@@ -48,7 +48,7 @@ const server = http.createServer((ask, give) => {
       }));
       assert(end <= height, `on ${width}x${height} the buttons end at ${end}`); tall.add(high); await page.evaluate(id => document.getElementById(id).click(), id);
     }
-    // At the density of a phone: with less, some systems round each letter to whole pixels. Another phone draws the same letters a little wider: a line that only just fits here takes two there.
+    // Another phone draws the same letters a little wider: a line that only just fits here takes two there.
     if (width >= 360) assert(least >= 8, `on ${width}x${height} a line has ${least} px to spare`);
     if (width >= 360) assert.equal(tall.size, 1, `on ${width}x${height} the page jumps: ${[...tall]}`);
     await close(page);
