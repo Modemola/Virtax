@@ -89,6 +89,8 @@ struct Session {
     /// Those to be made once the machine has been left alone for a while, and since when it is.
     later: Vec<(CopyId, WorldId)>,
     alone: Option<Instant>,
+    /// Why the last copy could not be made.
+    failed: Option<String>,
     /// How many are being made, those no longer wanted too.
     made_yet: usize,
     runs: HashMap<CopyId, Run>,
@@ -169,6 +171,7 @@ impl Session {
             of: HashMap::new(),
             later: Vec::new(),
             alone: None,
+            failed: None,
             made_yet: 0,
             runs: HashMap::new(),
             // For comparing: the same terminal, that never guesses.
@@ -540,6 +543,7 @@ impl Session {
                     "copy failed",
                     &format!(",\"copy\":{id},\"why\":{:?}", error.to_string()),
                 );
+                self.failed = Some(error.to_string());
                 wanted.then_some(Event::CopyFailed(id))
             }
         }

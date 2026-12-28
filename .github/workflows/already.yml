@@ -52,7 +52,7 @@ jobs:
           kill-*) case $PART in kill-1) tests="k1 k4 k7" ;; kill-2) tests="k2 k5 k8" ;; kill-3) tests="k3 k6 k9" ;; kill-4) tests="l1 l2 l3 l5" ;; kill-5) tests=l4 ;; esac
             python3 tests/e2e_test.py $(printf -- '-k test_%s ' $tests); exit ;;
           ask-1) python3 tests/ask_test.py -k test_1 -k test_2 -k test_3 -k test_7; exit ;;
-          ask-2) python3 tests/ask_test.py -k test_4 -k test_5 -k test_6 -k test_8; exit ;;
+          ask-2) python3 tests/ask_test.py -k test_4 -k test_5 -k test_6 -k test_8 -k test_b; exit ;;
           long-typing) python3 tests/e2e_test.py -k test_c6 || { bad=1; }
             sudo journalctl --no-pager -o cat -u 'virtax*' | grep -E 'merged into one|layers, as many' | cut -c1-300 | tail -20; exit ${bad:-0} ;;
           long-asking) python3 tests/ask_test.py -k test_9 || { bad=1; }

@@ -28,6 +28,36 @@ pub fn reach(step: &str) {
 
 pub type Failed = Box<dyn Error + Send + Sync>;
 
+/// How much of the cluster's storage is left free, in GiB, unless ALREADY_ROOM says otherwise. Each copy that was kept holds
+/// some of it for good, and when there is none left the person's own machine waits at its next write.
+const ROOM: u64 = 2;
+
+/// Says so when there is too little storage for another copy.
+async fn has_room(client: &Client) -> Result<(), Failed> {
+    // Who may not ask is not kept from working.
+    let Ok(pool) = client.pool().await else {
+        return Ok(());
+    };
+    let room = std::env::var("ALREADY_ROOM").ok().and_then(|room| room.parse().ok());
+    let least = pool.reserve.get().saturating_add(room.unwrap_or(ROOM) << 30);
+    let free: u64 = pool
+        .volumes
+        .iter()
+        .map(|volume| volume.size.get().saturating_sub(volume.handed.get()))
+        .sum();
+    if free < least {
+        return Err(format!(
+            "the cluster's storage is nearly full: {:.1} GiB free, and {:.1} are left alone",
+            free as f64 / GIB,
+            least as f64 / GIB
+        )
+        .into());
+    }
+    Ok(())
+}
+
+const GIB: f64 = (1_u64 << 30) as f64;
+
 /// How long a full way to a machine is waited for.
 const STUCK: Duration = Duration::from_secs(20);
 /// How long a copy may take to be made.
@@ -307,6 +337,7 @@ impl World {
             if source.shape.blocks().any(|block| !block.is_boot()) {
                 return Err("a machine with more than its boot disk cannot be copied yet".into());
             }
+            has_room(&client).await?;
             let taken = client.machine(&source.id).capture().name(&name).await?;
             let point = taken.id.clone();
             reach("point");

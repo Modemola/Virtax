@@ -126,15 +126,26 @@ class Test(unittest.TestCase):
 
     def test_9_it_goes_on_after_more_copies_than_one_memory_may_have(self):
         # Virtax takes no more than 64 of a memory that others share.
-        pane, agent = self.open(); slowest = 0
+        pane, agent = self.open(); slowest = 0; pool = lambda when: print(when, vx("cluster", "pool"), flush=True); pool("\nat first")
         for number in range(1, 81):
             asked, began = agent.run(f"echo {number} >> /shop/log"), time.monotonic()
             shown = pane.answer("y" if number % 3 else "n"); slowest = max(slowest, time.monotonic() - began)
+            if not number % 20: pool(f"after {number}")
             self.assertIn("it ran in a copy", shown, f"at {number}")
             if not number % 3: pane.until("what should the agent know?"); pane.type("\r")
             self.assertEqual(agent.said(asked)[1], not number % 3, f"at {number}")
         self.assertEqual(self.there("cat /shop/log").split(), [str(n) for n in range(1, 81) if n % 3])
+        time.sleep(40); pool("40 s later")
         print(f"\nthe longest from a request to its answer: {slowest:.1f} s; left alone {pane.count('rest')} times")
+
+    def test_b_storage_is_left_free(self):
+        # A machine whose storage runs out waits at its next write. Here more is to be left free than there is.
+        os.environ["ALREADY_ROOM"] = "100000"; self.addCleanup(os.environ.pop, "ALREADY_ROOM", None)
+        pane, agent = self.open()
+        asked = agent.run("echo one >> /shop/log")
+        shown = pane.answer("y"); self.assertIn("storage is nearly full", shown); self.assertIn("Yes runs it in your machine itself", shown)
+        self.assertFalse(agent.said(asked)[1]); self.assertEqual(self.there("cat /shop/log"), "one")
+        self.assertEqual((pane.count("copied"), pane.count("switch")), (0, 0))
 
     def test_2_what_needs_the_network_runs_after_the_yes(self):
         pane, agent = self.open()

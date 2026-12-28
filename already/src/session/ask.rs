@@ -254,6 +254,11 @@ async fn pane(
                     let _ = to.send(told(reply));
                 }
             }
+            if let Say::Tried(_, Some(Unsure::Failed)) = &say
+                && let Some(why) = session.failed.take()
+            {
+                out(&format!("\r\x1b[K  {RED}! {}{END}\n", clean(why.as_bytes())));
+            }
             pane.show(&say, asker.current(), &whys);
             if let Say::Over(reply) = &say {
                 whys.remove(&reply.number);
