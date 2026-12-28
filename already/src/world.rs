@@ -479,7 +479,7 @@ pub async fn place(client: &Client, began: &str, noted: Option<&str>) -> Result<
 
 /// Waits for a machine that was held still while it was copied.
 pub async fn runs_again(client: &Client, machine: Machine) -> Result<Machine, Failed> {
-    let mut machine = machine;
+    let mut machine = client.machines().get(machine.id.as_ref()).await?;
     for _ in 0..50 {
         if machine.phase == Phase::Running {
             return Ok(machine);
