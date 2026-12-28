@@ -21,18 +21,30 @@ const server = http.createServer((ask, give) => {
 
   const story = async (options, before) => {
     const page = await open(options, before); await ready(page);
-    assert.match(await text(page, "#result"), /removes 5138 files/);
+    assert.match(await text(page, "#result"), /removes 5,138 files/);
     await page.keyboard.press("y"); await page.waitForSelector("#next:not([hidden])"); assert.match(await text(page, "#ask"), /no shop, no Python/);
-    await page.click("#next"); await ready(page); await page.keyboard.press("n"); await page.waitForSelector("#next:not([hidden])"); assert.match(await text(page, "#ask"), /as it was/);
-    for (const says of [/removes 40 files/, /22.8 MB -> 79.6 MB/, /changes nothing/]) {
+    await page.click("#next"); await ready(page); await page.keyboard.press("n"); await page.waitForSelector("#next:not([hidden])"); assert.match(await text(page, "#ask"), /untouched|Thrown away/);
+    for (const says of [/removes 40 files/, /22.8 to 79.6 MB/, /changes nothing/]) {
       await page.click("#next"); await ready(page); assert.match(await text(page, "#result"), says); await page.click("#yes"); await page.waitForSelector("#next:not([hidden])");
     }
     assert.match(await text(page, "#ask"), /best month March 2026/);
     await page.click("#enter"); assert.match(await text(page, "#term"), /best 2026-03.*29 ms/); await page.click("#enter");
-    await page.click("#order"); await page.waitForFunction(() => /From elsewhere/.test(document.querySelector("#term").textContent));
+    await page.click("#order"); await page.waitForFunction(() => /A big order/.test(document.querySelector("#term").textContent));
     await page.click("#enter"); await page.waitForFunction(() => /2026-07/.test(document.querySelector("#term").textContent));
     await page.click("#steps button:nth-child(5)"); assert.match(await text(page, "#fate"), /has not run/);
     await page.click("#steps button:nth-child(6)"); assert.match(await text(page, "#fate"), /exactly once/);
+    await close(page);
+  };
+
+  // On a phone the maps, what the command did and the buttons are on one screen, at every step, and nothing jumps.
+  const fits = async (width, height) => {
+    const page = await open({ viewport: { width, height }, isMobile: true, hasTouch: true, reducedMotion: "reduce" }), tall = new Set();
+    for (const id of ["yes", "next", "no", "next", "yes", "next", "yes", "next", "yes"]) {
+      await page.waitForSelector(id === "next" ? "#next:not([hidden])" : "#yes:not(:disabled)");
+      const [end, high] = await page.evaluate(() => [document.querySelector(".act").getBoundingClientRect().bottom + scrollY, document.querySelector("#stage").offsetHeight]);
+      assert(end <= height, `on ${width}x${height} the buttons end at ${end}`); tall.add(high); await page.evaluate(id => document.getElementById(id).click(), id);
+    }
+    if (width >= 360) assert.equal(tall.size, 1, `on ${width}x${height} the page jumps: ${[...tall]}`);
     await close(page);
   };
 
@@ -73,7 +85,7 @@ const server = http.createServer((ask, give) => {
   };
 
   await Promise.all([story(), story({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), story({ reducedMotion: "reduce" }),
-    story({}, () => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === "webgl" ? null : get.call(this, kind, ...rest); }; }), rough()]);
+    story({}, () => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === "webgl" ? null : get.call(this, kind, ...rest); }; }), rough(), fits(390, 664), fits(375, 553), fits(360, 640), fits(320, 568), fits(430, 740), fits(844, 390)]);
   await smooth("a desktop", {}); await smooth("a phone", { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
   assert.deepEqual(problems, []); console.log("OK"); await browser.close(); server.close();
 })().catch(error => { console.error(error); process.exit(1); });
