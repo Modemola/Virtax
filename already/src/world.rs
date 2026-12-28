@@ -31,7 +31,14 @@ pub type Failed = Box<dyn Error + Send + Sync>;
 /// How long a full way to a machine is waited for.
 const STUCK: Duration = Duration::from_secs(20);
 /// How long a copy may take to be made.
-const MAKING: Duration = Duration::from_secs(60);
+const MAKING: Duration = Duration::from_secs(30);
+
+/// Each copy leaves one more layer in the memory of the machine and has that many itself. Virtax holds 64 at most: with as many
+/// no copy can be made any more. It makes few of them again by itself, but only of what no other machine shares; so a
+/// machine with this many is left alone for a while ([`REST`]) before the next copy.
+pub const LAYERS: u32 = 40;
+/// How long Virtax may take for that, once all copies are gone.
+pub const REST: Duration = Duration::from_secs(6);
 
 /// The label of every machine made here.
 const LABEL: &str = "already";
@@ -54,6 +61,8 @@ pub type WorldId = u64;
 pub enum Heard {
     Shell(WorldId, Vec<u8>),
     ShellEnded(WorldId, String),
+    /// Time to see whether the machine was left alone for long enough.
+    Rested,
     Agent(WorldId, String),
     AgentEnded(WorldId),
 }
@@ -64,6 +73,8 @@ pub struct World {
     pub machine: Machine,
     /// The point it was started from.
     pub point: Option<PointId>,
+    /// How many layers its memory may have by now.
+    pub layers: u32,
     shell: mpsc::Sender<Typed>,
     agent: mpsc::Sender<Typed>,
 }
@@ -189,11 +200,18 @@ impl World {
                 agent
             }
         };
+        // A copy of an earlier session's may be of many copies already; nobody says.
+        let layers = if machine.labels.contains_key(LABEL) {
+            LAYERS - 5
+        } else {
+            1
+        };
         Ok((
             Self {
                 id: 0,
                 machine,
                 point: None,
+                layers,
                 shell,
                 agent,
             },
@@ -222,6 +240,7 @@ impl World {
             id,
             machine,
             point,
+            layers: 1,
             shell: shell.typed,
             agent: agent.typed,
         })

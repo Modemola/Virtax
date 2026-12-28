@@ -230,6 +230,7 @@ async fn pane(
             }
             Some(timer) = times.recv() => asker.on(Event::Timer(timer)),
             _ = tick.tick() => {
+                session.look_alone();
                 if let Some(began) = pane.tries {
                     out(&format!("\r\x1b[K  {DIM}trying it in a copy... {:.1} s   (n: do not){END}", began.elapsed().as_secs_f64()));
                 }

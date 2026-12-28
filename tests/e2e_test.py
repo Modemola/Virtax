@@ -585,6 +585,17 @@ print("files", took(files), "database", took(database), "s;")
         self.assertEqual(t.say("$k $(tr -d '\\n' < steps)".replace("'", '"')), "twoone 123")
         self.assertEqual([line for line in t.lines() if line.startswith("did")][-3:], ["did one", "did two", "did three"])
 
+    def test_c6_it_goes_on_after_more_copies_than_one_memory_may_have(self):
+        # Virtax takes no more than 64 of a memory that others share, and here the next copy always shares it.
+        t, lines, waited = self.chain(), ("one", "two", "three"), []
+        for number in range(81):
+            t.read_quiet(1.6); t.type(lines[number % 3] + "\r")
+            waited.append(t.until(f"did {lines[number % 3]}", 30)); t.until("133;B;"); t.until("\x07")
+        print(f"\n81 commands: {t.count('switch')} had run ahead, left alone {t.count('rest')} times, waited", *(f"{w:.1f}" for w in waited))
+        self.assertGreater(t.count("switch"), 60); self.assertEqual(t.count("copy failed"), 0)
+        self.assertGreater(sum(wait < 0.5 for wait in waited[-15:]), 9)  # to the end
+        self.assertEqual(t.say("$(tr -d '\\n' < steps)".replace("'", '"')), "123" * 27)
+
     def test_c2_another_command_halfway(self):
         t = self.chain()
         t.run("one"); self.assertEqual(t.count("switch"), 1, t.events())

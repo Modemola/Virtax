@@ -17,7 +17,9 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use virtax::{Client, Terminal, Typed};
 
-use crate::world::{Failed, Heard, World, WorldId, done, half_done, left, made_here, reach, remove, runs_again};
+use crate::world::{
+    Failed, Heard, LAYERS, REST, World, WorldId, done, half_done, left, made_here, reach, remove, runs_again,
+};
 use crate::{Options, terminal};
 
 /// What is kept between sessions.
@@ -84,6 +86,9 @@ struct Session {
     copies: HashMap<CopyId, World>,
     /// Which machine each wanted copy is of.
     of: HashMap<CopyId, WorldId>,
+    /// Those to be made once the machine has been left alone for a while, and since when it is.
+    later: Vec<(CopyId, WorldId)>,
+    alone: Option<Instant>,
     /// How many are being made, those no longer wanted too.
     made_yet: usize,
     runs: HashMap<CopyId, Run>,
@@ -139,6 +144,8 @@ impl Session {
             now,
             copies: HashMap::new(),
             of: HashMap::new(),
+            later: Vec::new(),
+            alone: None,
             made_yet: 0,
             runs: HashMap::new(),
             // For comparing: the same terminal, that never guesses.
@@ -344,6 +351,10 @@ impl Session {
             }
             // The one before, after a switch.
             Heard::ShellEnded(..) => None,
+            Heard::Rested => {
+                self.rested().await;
+                None
+            }
         }
     }
 
@@ -358,6 +369,7 @@ impl Session {
             // The baseline is taken in the machine to be copied.
             "marked" if self.of.get(&id) == Some(&from) => {
                 let name = format!("{}{id}", self.ours);
+                self.world_mut(from)?.layers += 1;
                 let copy = self
                     .world(from)?
                     .copy(&self.client, id, name, self.began.clone(), &self.heard);
@@ -407,11 +419,84 @@ impl Session {
         }
     }
 
+    fn world_mut(&mut self, id: WorldId) -> Option<&mut World> {
+        if id == self.now.id {
+            Some(&mut self.now)
+        } else {
+            self.copies.get_mut(&id)
+        }
+    }
+
+    /// Sees whether the machine is the only one, and has been for long enough to have few layers again. To be called often.
+    pub fn look_alone(&mut self) {
+        self.swept();
+        let alone = self.copies.is_empty()
+            && self.made_yet == 0
+            && self.clearing.is_empty()
+            && self.of.keys().all(|id| self.later.iter().any(|(later, _)| later == id));
+        if !alone {
+            self.alone = None;
+            return;
+        }
+        let since = self.alone.get_or_insert_with(Instant::now).elapsed();
+        let early = self.now.layers >= LAYERS / 2 && since >= Duration::from_secs(1);
+        if (early || self.now.layers >= LAYERS)
+            && let Some(point) = self.now.point.take()
+        {
+            // The point it was started from holds its layers too. The machine goes on without it.
+            let client = self.client.clone();
+            self.clearing.spawn(async move {
+                let _ = client.point(&point).remove().await;
+            });
+            self.alone = None;
+        } else if since >= REST && self.now.point.is_none() {
+            self.now.layers = 1;
+        }
+    }
+
+    /// Whether the memory of a machine has too many layers for another copy.
+    fn is_full(&mut self, of: WorldId) -> bool {
+        self.look_alone();
+        self.world(of).is_some_and(|world| world.layers >= LAYERS)
+    }
+
+    async fn rested(&mut self) {
+        self.later.retain(|(copy, _)| self.of.contains_key(copy));
+        for (copy, of) in std::mem::take(&mut self.later) {
+            self.fork(copy, of).await;
+        }
+    }
+
+    async fn fork(&mut self, copy: CopyId, of: WorldId) {
+        self.later.push((copy, of));
+        if self.is_full(of) {
+            if self.later.len() == 1 {
+                let heard = self.heard.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    let _ = heard.send(Heard::Rested).await;
+                });
+            }
+            return;
+        }
+        self.later.pop();
+        self.alone = None;
+        if let Some(world) = self.world(of) {
+            world.agent(format!("mark {copy}")).await;
+        }
+    }
+
     async fn made(&mut self, id: CopyId, made: Result<World, Failed>) -> Option<Event> {
         self.made_yet -= 1;
         let wanted = self.of.contains_key(&id);
         match made {
-            Ok(copy) if wanted => {
+            Ok(mut copy) if wanted => {
+                // As many as what it is of had with it.
+                copy.layers = self
+                    .of
+                    .get(&id)
+                    .and_then(|of| self.world(*of))
+                    .map_or(LAYERS, |of| of.layers);
                 self.note("copied", &format!(",\"copy\":{id}"));
                 copy.agent(format!("cost {id}")).await;
                 self.copies.insert(id, copy);
@@ -422,6 +507,12 @@ impl Session {
                 None
             }
             Err(error) => {
+                // It may be that its memory has too many layers after all.
+                if let Some(of) = self.of.get(&id).copied()
+                    && let Some(world) = self.world_mut(of)
+                {
+                    world.layers = LAYERS;
+                }
                 self.note(
                     "copy failed",
                     &format!(",\"copy\":{id},\"why\":{:?}", error.to_string()),
@@ -456,8 +547,9 @@ impl Session {
             Action::Fork { copy, of } => {
                 self.note("copy", &format!(",\"copy\":{copy},\"of\":{of}"));
                 self.of.insert(copy, of);
-                if let Some(world) = self.world(of) {
-                    world.agent(format!("mark {copy}")).await;
+                self.fork(copy, of).await;
+                if !self.later.is_empty() {
+                    self.note("rest", &format!(",\"copy\":{copy},\"of\":{of}"));
                 }
             }
             Action::TypeInCopy(id, bytes) => {
