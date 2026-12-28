@@ -5,7 +5,7 @@
 import fcntl, json, os, pty, re, select, signal, struct, subprocess, tempfile, termios, threading, time, unittest
 
 import e2e_test
-from e2e_test import ALREADY, vx
+from e2e_test import AGENT, ALREADY, vx
 
 
 class Pane(e2e_test.Terminal):
@@ -16,7 +16,7 @@ class Pane(e2e_test.Terminal):
         self.pid, self.fd = pty.fork()
         if not self.pid:
             os.environ["XDG_STATE_HOME"] = state
-            os.execv(ALREADY, [ALREADY, "ask", machine, "--agent", os.environ["AGENT"], "--log", self.log, *more])
+            os.execv(ALREADY, [ALREADY, "ask", machine, *AGENT, "--log", self.log, *more])
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 140, 0, 0))
         self.wrote, self.seen = b"", 0
         self.display = e2e_test.pyte.Screen(140, 50); self.stream = e2e_test.pyte.ByteStream(self.display)

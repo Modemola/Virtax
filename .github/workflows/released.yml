@@ -1,0 +1,39 @@
+# The program as it is released, put in with the line of the README, in whole sessions on a real cluster.
+name: released
+on:
+  workflow_run: { workflows: [release], types: [completed] }
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    paths: [install.sh, .github/workflows/released.yml]
+permissions:
+  contents: read
+jobs:
+  sessions:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix: { part: [try, person, ask-1, ask-2] }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env: { VIRTAX_VERSION: "0.1.22" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install both, as the README says
+        run: |
+          tests/cluster.sh > install.txt 2>&1 || { tail -40 install.txt; exit 1; }
+          curl -fsSL https://raw.githubusercontent.com/Modemola/Virtax/main/install.sh | sh
+          sha256sum ~/.local/bin/already
+          pip install -q --break-system-packages pyte
+      - run: |
+          export PATH="$HOME/.local/bin:$PATH" ALREADY="$HOME/.local/bin/already"
+          VIRTAX_API_KEY=$(cat .virtax-state/api-key); echo "::add-mask::$VIRTAX_API_KEY"; export VIRTAX_API_KEY
+          export VIRTAX_API=$(cat .virtax-state/at)
+          if [ ${{ matrix.part }} = try ]; then python3 tests/try_test.py; exit; fi
+          DISK=$(vx disk from-image docker.io/library/python:3.12-slim --name python | grep -oE 'dsk_[0-9a-f]+' | head -1); export DISK
+          vx disk wait "$DISK"
+          case ${{ matrix.part }} in
+          person) python3 tests/e2e_test.py -k test_1 -k test_2 -k test_3 -k test_5 ;;
+          ask-1) python3 tests/ask_test.py -k test_1 -k test_2 -k test_3 -k test_7 ;;
+          ask-2) python3 tests/ask_test.py -k test_4 -k test_5 -k test_6 -k test_8 ;;
+          esac

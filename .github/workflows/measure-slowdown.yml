@@ -1,7 +1,8 @@
-name: spike-slowdown
+name: measure-slowdown
 on:
   push:
-    paths: [spike/slowdown.py, .github/workflows/spike-slowdown.yml]
+    branches: ["**"]
+    paths: [measure/slowdown.py, .github/workflows/measure-slowdown.yml]
 permissions:
   contents: read
 jobs:
@@ -26,4 +27,4 @@ jobs:
           export VIRTAX_API=$(cat .virtax-state/at)
           DISK=$(vx disk from-image docker.io/library/python:3.12-slim --name python | grep -oE 'dsk_[0-9a-f]+' | head -1); export DISK
           vx disk wait "$DISK"; echo "POOL ON ${{ matrix.pool }}"
-          python3 spike/slowdown.py ${{ matrix.kinds }}
+          python3 measure/slowdown.py ${{ matrix.kinds }}

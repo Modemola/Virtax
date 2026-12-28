@@ -1,15 +1,15 @@
 """demo/try.sh as someone new to it would use it: wait at the first prompt, arrow, Enter. Needs vx, VIRTAX_API and VIRTAX_API_KEY,
-and ALREADY and AGENT, the two programs."""
+and ALREADY, the program; AGENT too, unless it is built into it."""
 import os, pathlib, pty, re, shutil, subprocess, tempfile, time
 
 HERE = pathlib.Path(__file__).parent
 bin_ = tempfile.mkdtemp()
-shutil.copy(os.environ["ALREADY"], f"{bin_}/already-itself"); shutil.copy(os.environ["AGENT"], bin_)
+shutil.copy(os.environ["ALREADY"], f"{bin_}/already-itself")
+os.environ.setdefault("DISK", "none")
+from e2e_test import AGENT, Terminal, vx
 log = pathlib.Path(bin_, "log")
 wrapper = pathlib.Path(bin_, "already")  # the demo as it is, but with a log
-wrapper.write_text(f'#!/bin/sh\nexec {bin_}/already-itself "$@" --agent {bin_}/already-agent --log {log}\n'); wrapper.chmod(0o755)
-os.environ.setdefault("DISK", "none")
-from e2e_test import Terminal, vx
+wrapper.write_text(f'#!/bin/sh\nexec {bin_}/already-itself "$@" {" ".join(AGENT)} --log {log}\n'); wrapper.chmod(0o755)
 
 class Tried(Terminal):
     def __init__(self):
