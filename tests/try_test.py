@@ -32,7 +32,7 @@ for step, said in (("restore", "orders"), ("migrate", "migrated"), ("report", "m
     t.type("\x1b[C"); t.read_quiet(0.2); t.type("\r"); enter = time.monotonic()
     t.until("133;C;"); t.until(said); waited = time.monotonic() - enter; t.until("133;B;"); t.until("\x07")
     print(f"   Enter to result: {waited * 1000:.0f} ms")
-    assert waited < 1 or print(*t.events(), sep="\n")
+    assert waited < float(os.environ.get("LIMIT", 1)) or print(*t.events(), sep="\n")
 print("log:", " ".join(f"{e['at_ms']}:{e['what']}{e.get('for', e.get('copy', ''))}" for e in t.events()))
 t.type("\x04")
 while t.read(60):
