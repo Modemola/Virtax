@@ -500,17 +500,23 @@ class Test(unittest.TestCase):
         t.until("133;B;", 30)
         self.leaves_nothing(t)
 
-    def test_l5_opened_again_while_a_copy_is_made(self):
-        # The machine is held still for it, a moment after it was seen to run.
-        t = self.open()
-        for number in range(12):
-            t.run("echo edit"); t.run("build"); before = t.count("copy"); t.type("echo edit\r")
-            end = time.monotonic() + 15
-            while t.count("copy") == before and time.monotonic() < end: t.read(0.005)
-            time.sleep(number * 0.012); os.kill(t.pid, signal.SIGKILL); os.waitpid(t.pid, 0)
-            secret = t.secret; self.terminal = t = Terminal(self.machine, self.state); t.secret = secret
-            t.until("133;B;", 30); t.read_quiet(1.5)
-            self.assertEqual(t.say("$secret"), secret)
+    def test_l5_opened_again_while_the_machine_is_held_still(self):
+        # A copy the program before had ordered is still made: the machine is held still a moment after it was seen to run.
+        t = self.open(); os.kill(t.pid, signal.SIGKILL); os.waitpid(t.pid, 0)
+        os.environ["ALREADY_STOP_AT"] = "opening:pause"; self.addCleanup(os.environ.pop, "ALREADY_STOP_AT", None)
+        secret = t.secret; self.terminal = t = Terminal(self.machine, self.state); t.secret = secret
+        until = time.monotonic() + 20
+        while open(f"/proc/{t.pid}/stat").read().rsplit(")")[1].split()[0] != "T":
+            self.assertLess(time.monotonic(), until, "it never got there"); time.sleep(0.05)
+        vx("machine", "pause", self.machine); os.kill(t.pid, signal.SIGCONT)
+        # Each time it finds the machine running it stops here again.
+        for _ in range(10):
+            t.read_quiet(0.15); self.assertEqual(os.waitpid(t.pid, os.WNOHANG), (0, 0), t.wrote); self.assertNotIn(b"133;B;", t.wrote)
+        vx("machine", "resume", self.machine)
+        until = time.monotonic() + 30
+        while b"133;B;" not in t.wrote:
+            self.assertLess(time.monotonic(), until, t.wrote); os.kill(t.pid, signal.SIGCONT); t.read_quiet(0.2)
+        t.type("\x15"); t.read_quiet(1.5); self.assertEqual(t.say("$secret"), secret)
 
     def test_8_a_write_at_the_very_moment_of_enter_is_never_lost(self):
         """Something in the background writes a stamp, to the screen and to a file, at about the time of Enter. A copy
