@@ -145,6 +145,10 @@ shows them, with `-already-` in their names.
   is sent to the old machine through the virtax API during a switch does not reach the new one.
 - A program that only changes its own memory does not count as a change; the copy goes on with that program as it was
   when the copy was made.
+- A program that writes to a file in memory (`/dev/shm`, a tmpfs) through a mapping, to a page it had written before, is not
+  seen to have changed it. On a disk it is.
+- After about 40 copies the machine is left alone for some seconds before the next: Virtax holds at most 64 layers of a
+  machine's memory, each copy adds one, and it puts them together only while no copy shares them.
 - Each step ahead is a machine that runs, up to three at once; `ALREADY_STEPS=1` keeps it to one.
 - One disk, bash, x86-64.
 
