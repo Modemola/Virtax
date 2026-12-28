@@ -108,6 +108,17 @@ struct Session {
     saved: Duration,
 }
 
+/// How long a machine may take until the copies ordered earlier are made.
+const SETTLES: Duration = Duration::from_secs(20);
+
+/// Whether something failed only because the machine is held still just now.
+fn is_held(error: &Failed) -> bool {
+    matches!(
+        error.downcast_ref(),
+        Some(virtax::Error::Conflict(virtax::Conflict::WrongPhase { .. }))
+    )
+}
+
 /// A session, and all that is heard in it.
 struct Opened {
     session: Session,
@@ -131,11 +142,22 @@ impl Session {
         let place = place(&options.machine);
         let noted = fs::read_to_string(&place).ok();
         let machine = crate::world::place(client, &options.machine, noted.as_deref()).await?;
-        let machine = runs_again(client, machine).await?;
-        let (heard, hears) = mpsc::channel(1024);
         let (made, makes) = mpsc::channel(16);
         let (timers, times) = mpsc::channel(64);
-        let (now, again) = World::enter(client, machine, size, &options.agent, &heard).await?;
+        // A copy the session before this one had ordered may still be made: the machine is held still for it at any moment.
+        let until = Instant::now() + SETTLES;
+        let (heard, hears, now, again) = loop {
+            let machine = runs_again(client, machine.clone()).await?;
+            // New each time: what a try that failed still hears goes nowhere.
+            let (heard, hears) = mpsc::channel(1024);
+            match World::enter(client, machine, size, &options.agent, &heard).await {
+                Ok((now, again)) => break (heard, hears, now, again),
+                Err(error) if is_held(&error) && Instant::now() < until => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Err(error) => return Err(error),
+            }
+        };
         let mut session = Session {
             client: client.clone(),
             ours: ours(&options.machine),
