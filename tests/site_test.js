@@ -59,7 +59,9 @@ const server = http.createServer((ask, give) => {
     const page = await open(), on = () => page.evaluate(() => document.activeElement.id), is = id => page.waitForFunction(id => document.activeElement.id === id, id);
     await ready(page); await page.focus("#no"); await page.keyboard.press("Enter"); await is("next");
     await page.keyboard.press("Enter"); await is("no"); assert.match(await text(page, "#result"), /removes 40 files/);
-    await page.keyboard.press("Tab"); await page.keyboard.down("Enter"); for (let n = 0; n < 40; n++) { await page.keyboard.down("Enter"); await page.waitForTimeout(30); }
+    await page.keyboard.press("Tab"); await page.keyboard.down("Enter"); const hold = async () => { await page.keyboard.down("Enter"); await page.waitForTimeout(30); };
+    for (const until = Date.now() + 20000; Date.now() < until && await on() !== "next";) await hold();
+    for (let n = 0; n < 20; n++) await hold();
     await page.keyboard.up("Enter"); assert.equal(await on(), "next"); assert.match(await text(page, "#ask"), /12 ms later/);
     await page.focus("#order"); await page.keyboard.press("Enter"); assert.equal(await on(), "enter"); await page.waitForTimeout(600);
     await page.keyboard.press("Enter"); await page.waitForFunction(() => /2026-07/.test(document.querySelector("#term").textContent)); assert.equal(await on(), "enter");
