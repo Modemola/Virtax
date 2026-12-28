@@ -1,7 +1,8 @@
-name: spike-cost
+name: measure-cost
 on:
   push:
-    paths: [spike/cost.c, .github/workflows/spike-cost.yml]
+    branches: ["**"]
+    paths: [measure/cost.c, .github/workflows/measure-cost.yml]
 permissions:
   contents: read
 jobs:
@@ -15,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          gcc -O1 -static -o cost spike/cost.c
+          gcc -O1 -static -o cost measure/cost.c
           tests/cluster.sh > install.txt 2>&1 || { tail -40 install.txt; exit 1; }
           export PATH="$HOME/.local/bin:$PATH"
           VIRTAX_API_KEY=$(cat .virtax-state/api-key); echo "::add-mask::$VIRTAX_API_KEY"; export VIRTAX_API_KEY

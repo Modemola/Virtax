@@ -113,10 +113,10 @@ shows them, with `-already-` in their names.
 
 - **A copy is not free.** Machines share their memory after one is made, and the first write to each page of 4 KiB leaves
   the machine: 20 to 45 µs each on our test machines, where leaving one costs 6 to 18 times what it costs on the server
-  itself (`spike/cost.c`). We have had no server to measure on.
+  itself (`measure/cost.c`). We have had no server to measure on.
 - One thing cost far more than that: a program that rewrites a file the machine has cached. On one machine it took 5.8 s
   before a copy was made and 10.3 s after; on another, with the cache dropped just before the copy, 2.6 s and 3.7 s
-  (`spike/slowdown.py`; one run each, and such machines vary). So just before each copy the agent has the kernel forget the
+  (`measure/slowdown.py`; one run each, and such machines vary). So just before each copy the agent has the kernel forget the
   larger files that were written to in the session. They are read from disk again when needed.
 - Already learns how long each command takes in a copy and otherwise, how much memory it is given, what a page costs on this
   host, and how long you pause, and makes copies only when the whole chain should come sooner. If you never pause, it does

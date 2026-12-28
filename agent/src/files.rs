@@ -114,7 +114,7 @@ impl Files {
 
     /// Has the kernel forget what it keeps in memory of the larger files that were written to; the disk has it. To be done
     /// before the machine is copied: a program that writes to such a file again runs several times slower in both machines when its
-    /// old pages are shared, and at its usual pace when they are gone (`spike/slowdown.py`).
+    /// old pages are shared, and at its usual pace when they are gone (`measure/slowdown.py`).
     pub fn let_go(&mut self) {
         self.written.retain(|path| {
             let mut open = fs::OpenOptions::new();

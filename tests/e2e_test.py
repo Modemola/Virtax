@@ -21,6 +21,10 @@ def identity(kind, text):
     return re.search(kind + r"_[0-9a-f]+", text)[0]
 
 
+# Without AGENT the program uses the one built into it, as a released one does.
+AGENT = ["--agent", os.environ["AGENT"]] if "AGENT" in os.environ else []
+
+
 class Terminal:
     """`already` in a terminal of its own."""
 
@@ -31,7 +35,7 @@ class Terminal:
             os.environ["XDG_STATE_HOME"] = state
             if not show:
                 os.environ["ALREADY_HIDE"] = "1"  # so that what is waited for is never the guess
-            os.execv(ALREADY, [ALREADY, machine, "--agent", os.environ["AGENT"], "--log", self.log])
+            os.execv(ALREADY, [ALREADY, machine, *AGENT, "--log", self.log])
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
         self.wrote, self.seen = b"", 0
         self.display = pyte.Screen(100, 30); self.stream = pyte.ByteStream(self.display)
