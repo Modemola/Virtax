@@ -2,7 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Already, try it</title>
+<title>Already, the demo</title>
+<meta name="theme-color" content="#1f3dff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f3dff'/%3E%3Cpath fill='%23fff' d='M7 7h5v5H7zM7 14h5v5H7zM7 21h5v4H7zM14 7h5v5h-5zM14 14h5v5h-5zM21 7h4v5h-4z'/%3E%3Cpath fill='%23ffd60a' d='M21 14h4v5h-4zM14 21h5v4h-5zM21 21h4v4h-4z'/%3E%3C/svg%3E">
+<meta property="og:title" content="Already: see what a command does before it does it">
+<meta property="og:description" content="An AI agent's command runs in a copy of the machine first. You see what it did, then say yes or no.">
+<meta property="og:image" content="https://modemola.github.io/Virtax/site/preview.jpg">
+<meta property="og:url" content="https://modemola.github.io/Virtax/site/">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="claude:search" content="Interactive demo of Already, a terminal that runs a command in a copy of a running machine first. A disk map of 5,138 blocks splits in two, the copy is wiped by an agent's script, and the visitor answers yes or no. Also has a typing demo, a timed race and a crash test. Bold blue, with yellow and red blocks.">
 <meta name="description" content="An AI agent's command runs in a copy of the machine first. You see what it did, then say yes or no.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -19,6 +26,7 @@
 <main>
 <section class="field band stage" id="stage" aria-label="An agent's command, tried in a copy">
   <h1>See what a command does before it does it</h1>
+  <p class="lead">Already tries it in a copy of your machine first.</p>
   <div class="map">
     <canvas id="map" aria-hidden="true"></canvas>
     <div class="plate" id="plateA"><p></p></div>
@@ -26,58 +34,63 @@
   </div>
   <div class="pane">
     <div class="says">
+      <p class="who">An AI agent asks to run, on your server:</p>
+      <p class="cmd"><code id="cmd">cd /shop &amp;&amp; ./clean.sh</code></p>
       <p class="why" id="why">Clean up old build files using clean.sh.</p>
-      <p class="cmd"><span>agent wants to run</span> <code id="cmd">cd /shop &amp;&amp; ./clean.sh</code></p>
       <div id="result" aria-live="polite"></div>
     </div>
     <div class="ask">
-      <p id="ask">Trying it in a copy</p>
-      <div class="keys"><button id="no" disabled>No <kbd>n</kbd></button><button id="yes" disabled>Yes <kbd>y</kbd></button></div>
-      <button id="next" class="quiet" hidden></button>
+      <p id="ask" role="status">Trying it in a copy...</p>
+      <div class="act"><div class="keys" id="keys"><button id="no" disabled>No <kbd>n</kbd></button><button id="yes" disabled>Yes <kbd>y</kbd></button></div>
+      <button id="next" hidden></button></div>
       <ol id="dots" aria-label="Steps"></ol>
     </div>
   </div>
-  <p class="note">Each block is a file: these are the 5,138 that the script removed. Replayed from a recorded run of a real model (Qwen3 8B) that chose its own commands. We planted the trap in clean.sh. Waiting is shortened.</p>
+  <p class="note">Each block is one of the 5,138 files that script removes; the yellow ones are the shop. This replays a real run: the model (Qwen3 8B) chose its own commands, and we planted the trap in clean.sh. Waits are shortened.</p>
 </section>
 
 <section class="band" id="typing">
   <div class="two">
     <div>
       <h2>It works for your own typing, too</h2>
-      <p>In grey is the command Already expects next, with its result: it has run in a copy before you typed anything. Press Enter and it is done.</p>
-      <p>Or let something change first. The guess is thrown away and the command runs as in any terminal.</p>
-      <div class="row"><button id="order">Let a big order come in</button><button id="enter" class="main">Press Enter</button></div>
+      <p>In grey is the command Already expects you to type next, with its result. It has run in a copy before you touch a key. Press Enter, and it is done.</p>
+      <p>Or let a big order come into the shop first. That result is now out of date, so Already throws it away.</p>
     </div>
-    <div class="term" id="term" aria-live="polite"></div>
+    <div><div class="term" id="term" aria-live="polite"></div>
+      <div class="row"><button id="enter" class="main">Press Enter</button><button id="order">Let an order come in</button></div></div>
   </div>
 </section>
 
 <section class="band tint" id="race">
-  <h2>The same six commands, waited for and not</h2>
-  <p>Restore a database, migrate it, run a report, twice over. Red is time spent waiting. A kind case: the commands follow each other quickly.</p>
+  <h2>The same six commands, 13 seconds less waiting</h2>
+  <p>Restore a database, migrate it, run a report, then all of it again. Red is time spent waiting. This is a best case: the second time round, Already knows what comes next.</p>
   <div id="lanes"></div>
-  <div class="row"><button id="play">Replay the race</button><span id="clock" class="soft"></span></div>
+  <div class="row"><button id="play">Play it again</button><span class="soft">Shown about 6 times as fast.</span></div>
 </section>
 
 <section class="band" id="killed">
-  <h2>Kill it halfway</h2>
-  <p>Moving your session to the copy takes nine steps. Our tests kill Already at each of them, on a real cluster. Pick one.</p>
+  <h2>And if it crashes halfway?</h2>
+  <p>Moving you into the copy takes nine steps. Our tests kill Already at every one, on a real cluster. Tap a step to see where that leaves you.</p>
   <div class="steps" id="steps"></div>
   <p id="fate" aria-live="polite"></p>
 </section>
 
 <section class="field band" id="saves">
-  <h2>Whole sessions, wrong guesses included</h2>
+  <h2>Waiting saved over whole work sessions</h2>
   <div id="bars"></div>
-  <p class="note">Waiting saved against a plain terminal, over twelve runs of each on GitHub's test machines. Looking around: four runs, 4% less to 3% more, which is noise.</p>
+  <p class="note">Against a plain terminal, wrong guesses included. Twelve runs of each on GitHub's test machines, and four of the last, which came to 4% less to 3% more.</p>
 </section>
 
 <section class="band" id="run">
   <h2>Run it on your cluster</h2>
-  <p>You need a virtax cluster, <code>vx</code>, and Linux on x86-64.</p>
-  <div class="code"><pre id="code">curl -fsSL https://raw.githubusercontent.com/Modemola/Virtax/main/install.sh | sh
-already ask shop                          # you, in a terminal
-claude mcp add shop -- already mcp shop   # your agent, any that speaks MCP</pre><button id="copy">Copy</button></div>
+  <p>You need a virtax cluster with its <code>vx</code> tool, and Linux on x86-64. Below, <code>shop</code> stands for the name of your machine.</p>
+  <div class="code">
+    <p>Install it</p><pre id="code">curl -fsSL https://raw.githubusercontent.com/Modemola/Virtax/main/install.sh | sh</pre><button id="copy">Copy</button>
+    <p>For an AI agent: you, saying yes or no</p><pre>already ask shop</pre>
+    <p>and your agent, here Claude Code</p><pre>claude mcp add shop -- already mcp shop</pre>
+    <p>For your own typing</p><pre>already shop</pre>
+  </div>
+  <p>No cluster at hand? <a href="https://github.com/Modemola/Virtax#readme">The README</a> has recordings, and a script that turns a spare host into one.</p>
   <div class="two facts">
     <p><b>What it cannot do.</b> A copy has no network, so a command that needs it is flagged, and a yes runs it in the machine itself. It shows files and processes, not what a program changes only in its own memory.</p>
     <p><b>How it works.</b> Capture the running machine, start a copy with no network, rejoin the same shell in it. On a yes, freeze the original, compare, and move. <a href="https://github.com/Modemola/Virtax/blob/main/docs/PLAN.md">Read the design</a></p>

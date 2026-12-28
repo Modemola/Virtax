@@ -83,19 +83,19 @@ class DiskMap {
     return true;
   }
 
-  // Lays both maps out for the room there is: side by side, or one above the other.
+  // Lays both maps out side by side for the room there is.
   fit() {
     // The canvas is as tall as the maps need and no more, for its size is what a frame costs; `over` is room to fly on each side.
     const over = 26, wide = this.canvas.parentElement.clientWidth, high = this.canvas.parentElement.clientHeight; if (!wide || high <= 0) return;
-    const dpr = Math.min(devicePixelRatio || 1, this.coarse ? 1 : 2), beside = wide > 620, label = 30, gap = beside ? Math.max(28, wide * .05) : 0;
-    const edge = 7, w = (beside ? (wide - gap) / 2 : wide) - 2 * edge, h = (beside ? high : high / 2) - label - edge;
+    const dpr = Math.min(devicePixelRatio || 1, 2), label = 30, gap = Math.max(14, wide * .05)
+    const edge = 7, w = (wide - gap) / 2 - 2 * edge, h = high - label - edge;
     // Whole pixels of the screen, so that all blocks and all gaps look alike.
     const holds = cell => Math.floor(w / cell) * Math.floor(h / cell) >= Files + 21;  // 21: the gap around the shop
     let cell = Math.ceil(Math.sqrt(w * h / Files) * dpr) / dpr; while (cell > 1 / dpr && !holds(cell)) cell -= 1 / dpr;
     const columns = Math.floor(w / cell);
     const tall = Math.ceil((Files + 21) / columns) * cell, below = label + tall + edge;
-    this.shape = { over, dpr, cell, wide: columns * cell, high: tall, a: [edge, over + label], b: beside ? [Math.round((wide + gap) / 2) + edge, over + label] : [edge, over + Math.round(below + label)] };
-    this.shape.spare = Math.floor(high - (beside ? below : 2 * below));  // what whole pixels leave unused, for the page to close up
+    this.shape = { over, dpr, cell, wide: columns * cell, high: tall, a: [edge, over + label], b: [Math.round((wide + gap) / 2) + edge, over + label] };
+    this.shape.spare = Math.floor(high - below);  // what whole pixels leave unused, for the page to close up
     const full = high - this.shape.spare + 2 * over; this.canvas.style.height = `${full}px`; this.canvas.width = Math.round(wide * dpr); this.canvas.height = Math.round(full * dpr);
     // The shop's files stand together in the corner: 9 across, 5 down. The rest fills what is left, row by row.
     const data = this.data = new Float32Array(Files * 4); let at = 0;
@@ -150,11 +150,11 @@ class DiskMap {
     });
   }
 
-  // Should frames come late, it gives up its shadows, and if that is not enough, the finer pixels: once, for as long as the page is open.
+  // Should frames come late, it gives up its shadows, for as long as the page is open.
   watch(time) {
     const gap = time - this.last; this.last = time; if (gap > 250) return;
     this.late = Math.max(0, (this.late || 0) + (gap > 21 ? 1 : -.2)); if (this.late < 3) return;
-    this.late = 0; if (!this.plain) this.plain = true; else this.coarse = true;  // the latter from the next layout on
+    this.plain = true;
   }
 
   step(time) {
@@ -163,7 +163,7 @@ class DiskMap {
       const part = Math.min(1, Math.max(0, (time - it.began) / it.ms)); this.now[it.name] = it.from + (it.value - it.from) * part;
       if (part === 1) { this.moves.delete(it); it.done(); }
     }
-    this.draw(); if (!this.moves.size) this.last = -1e9; if (!this.moves.size && this.coarse && this.shape.dpr > 1) this.fit();
+    this.draw(); if (!this.moves.size) this.last = -1e9;
     if (this.moves.size) this.frame = requestAnimationFrame(next => this.step(next));
   }
 

@@ -1,24 +1,16 @@
 # Already
 
-A terminal for [virtax](https://github.com/boxd-sh/virtax) machines that has often run your next command before you
-press Enter, and shows you how it went while you can still say no.
+**See what a command does before it does it.** Already runs it in a copy of your live
+[virtax](https://github.com/boxd-sh/virtax) machine first. If you like what happened, the copy becomes your machine.
 
-    shop# python3 migrate.py  ✓ 6.3 s  migrated 1000000 orders, vat total 32850918.27
-          └ in grey: you have typed nothing yet. → takes it, Enter runs it: it has already run.
+### [▶ Try it in your browser](https://modemola.github.io/Virtax/site/): say yes or no to a recorded AI agent
 
-At each prompt it guesses what you will type, makes a copy of the whole running machine, and runs the guess there. When
-you press Enter and the guess was right, your terminal goes on in the copy, where the command has already run: the same
-shell with the same variables, jobs and files, and the result on the screen. When the guess was wrong, or anything in
-your machine changed in the meantime, the copy is thrown away and the command runs as in any terminal.
+<a href="https://modemola.github.io/Virtax/site/"><img src="demo/page.gif" width="390" alt="An AI agent asks to clean up old build files. In the copy its command removes 5,138 files. You say no, and nothing happened."></a>
 
-Because it is the machine that is copied, it works for commands that *change* things: a migration, a build, a restart.
-And it goes on from there: the copy is itself copied and the command after it runs in that one, up to three ahead.
-
-![The same work in a plain terminal and with Already](demo/already.gif)
+It works for [an AI agent's commands](#for-an-ai-agent-see-what-it-did-before-you-say-yes) and for
+[your own typing](#for-your-own-typing-done-before-you-press-enter).
 
 ## For an AI agent: see what it did before you say yes
-
-![A real model at work: its clean-up would have removed 5138 files; it is told no, and does it right](demo/agent.gif)
 
 An agent asks whether it may run a command, and you decide by reading it. This one, from a real model asked to clean up old
 build files, looks harmless:
@@ -44,13 +36,32 @@ files it made, changed and removed, the programs it ended or left running. **Yes
   The agent then reads whatever it likes in the machine unasked.
 - What it finds is files and processes. What a program does only in its own memory, a database server for one, it does not show.
 
+![The whole recorded session, the agent on the left and you on the right](demo/agent.gif)
+
 `demo/agent.py` is that session: a small open model (Qwen3), free to choose its commands, in a shop whose `clean.sh` has a trap
 in it, made like [a real one](https://github.com/ValveSoftware/steam-for-linux/issues/3671). The person in it is scripted.
 
 We first tried to guess an agent's next command, as Already does a person's. On some 530 public sessions of coding agents that
 would have saved 0 to 3% of the waiting: they hardly ever give the same command twice (`docs/PLAN.md`).
 
-## Try it
+## For your own typing: done before you press Enter
+
+    shop# python3 migrate.py  ✓ 6.3 s
+          migrated 1000000 orders, vat total 32850918.27
+
+All of that is in grey: you have typed nothing yet. The right arrow takes it, Enter runs it, and it has already run.
+
+At each prompt it guesses what you will type, makes a copy of the whole running machine, and runs the guess there. When
+you press Enter and the guess was right, your terminal goes on in the copy, where the command has already run: the same
+shell with the same variables, jobs and files, and the result on the screen. When the guess was wrong, or anything in
+your machine changed in the meantime, the copy is thrown away and the command runs as in any terminal.
+
+Because it is the machine that is copied, it works for commands that *change* things: a migration, a build, a restart.
+And it goes on from there: the copy is itself copied and the command after it runs in that one, up to three ahead.
+
+![The same work in a plain terminal and with Already](demo/already.gif)
+
+## Run it on your cluster
 
 You need a virtax cluster, `vx`, and Linux on x86-64. A spare host becomes a cluster of one with
 `VIRTAX_VERSION=0.1.22 tests/cluster.sh`, which is how our tests make theirs.
@@ -81,7 +92,7 @@ way, but yours are not these.
 | try a database migration until it is right | 35 to 50 s | **19 to 43% less** |
 | look around, hardly anything twice | 15 to 18 s | 4% less to 3% more over four runs: noise, no copy was made |
 
-The recording at the top is the kindest case, three commands given one right after the other after a pause of 12 s. Over twelve
+The recording of the two terminals is the kindest case, three commands given one right after the other after a pause of 12 s. Over twelve
 runs, two rounds of it took 17.8 to 24.1 s of waiting plainly, 16.4 to 20.6 s with one step ahead, and 7.7 to 13.3 s
 with three.
 

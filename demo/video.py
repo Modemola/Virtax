@@ -77,7 +77,7 @@ def caption(pen, text, small=""):
     y = 978 - 58 * len(lines)
     for line in lines:
         pen.text((W / 2, y), line, font=font("SemiBold", 44), fill=WHITE, anchor="ma"); y += 58
-    if small: pen.text((W / 2, 1032), small, font=font("Regular", 24), fill=DIM, anchor="ma")
+    if small: pen.text((W / 2, 1024), small, font=font("Medium", 32 if len(small) < 105 else 29), fill=(168, 178, 194), anchor="ma")
 
 
 def said(t, *captions):
@@ -105,7 +105,7 @@ def opening(length=17):
             pen.text((240, 400), "[y/n]", font=bold, fill=WHITE)
         caption(pen, said(t, (0, "An AI agent wants to clean up some old build files on your server."), (3.5, "Do you say yes?"),
                           (7.5, "It would have deleted the shop's database, Python,\nand most of the system."), (12.5, "We know, because it already ran. In a copy.")),
-                "A real model (Qwen3 8B) choosing its own commands. We planted the trap in clean.sh; the person's answers are scripted.")
+                "A real model (Qwen3 8B) chose its own commands. We planted the trap; the person's answers are scripted.")
         return image
     return length, at
 
@@ -114,7 +114,7 @@ def agent(length=33):
     frames = load("agent.json")
     # (second of the film, second of the recording): between them it goes in step, and the waits for the model are cut.
     parts = [(0, 49.6), (8.2, 166.5), (15.8, 197.0), (17.0, 205.4), (21.0, 235.2), (22.2, 240.1), (26.0, 263.9)]
-    sides = {side: Term([f for f in frames if f[1] == side], 108, 18) for side in ("agent", "person")}
+    sides = {side: Term([f for f in frames if f[1] == side], 98, 16) for side in ("agent", "person")}
     names = {"agent": "the agent", "person": "you, in `already ask`"}
     def at(t):
         since, second = [part for part in parts if part[0] <= t][-1]
@@ -124,7 +124,7 @@ def agent(length=33):
         for term in sides.values(): term.to(second)
         side = "agent" if 6.4 <= t < 10.4 or t >= 26 else "person"
         window(pen, (60, 40, 1860, 832), names[side], BLUE if side == "person" else COLOUR["brown"])
-        sides[side].draw(pen, 96, 112, 27, side == "person")
+        sides[side].draw(pen, 92, 112, 29, side == "person")
         caption(pen, said(t, (0, "Say no, and nothing happened to your machine."), (6.4, "The agent hears what its command would have done, and why not."),
                           (10.4, "Now it removes just the 40 old files. Say yes, and the copy\nbecomes your machine, 12 ms later."),
                           (18.5, "It goes on: the database is migrated, the report is right."), (26, "The job is done, and the shop is still there.")),
@@ -187,7 +187,7 @@ def twice(length=23):
             term.draw(pen, x + 24, 100, 25)
         caption(pen, said(t, (0, "The same work, twice: restore a database, migrate it, run a report."), (7, "Already runs up to three commands ahead,\neach in a copy of the last."),
                           (15, "When its guesses are right, the waiting is gone.")),
-                f"Real runs on a GitHub test machine, shown {speed} times as fast. A kind case: the commands follow each other quickly.")
+                f"Real runs on a GitHub test machine, shown {speed} times as fast. A best case: it knows what comes next.")
         return image
     return length, at
 
@@ -249,7 +249,7 @@ def end(length=9):
         for number, (line, about) in enumerate((("already shop", "for you"), ("already ask shop", "for your AI agent (any that speaks MCP)"))):
             pen.text((450, 530 + number * 66), line, font=font("monobold", 32), fill=WHITE); pen.text((830, 532 + number * 66), about, font=font("Medium", 30), fill=DIM)
         pen.text((W / 2, 790), "github.com/Modemola/Virtax", font=font("SemiBold", 46), fill=BLUE, anchor="ma")
-        pen.text((W / 2, 870), "Open source, Apache 2.0. Built on virtax.", font=font("Regular", 30), fill=DIM, anchor="ma")
+        pen.text((W / 2, 870), "Try it in your browser: modemola.github.io/Virtax", font=font("Medium", 36), fill=WHITE, anchor="ma")
         return image
     return length, at
 
