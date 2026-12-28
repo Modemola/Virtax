@@ -4,7 +4,7 @@ and that nothing was lost. Meanwhile the program must not take ever more memory,
 
     ALREADY=... AGENT=... DISK=dsk_... MINUTES=8 SEED=1 python3 tests/soak_test.py -k typing
 """
-import fcntl, json, os, random, re, signal, socket, struct, termios, time, unittest
+import fcntl, json, os, random, re, signal, socket, struct, subprocess, termios, time, unittest
 
 import e2e_test
 from ask_test import Agent, Pane
@@ -16,6 +16,15 @@ SEED = int(os.environ.get("SEED", time.time() % 100000))
 WORK = ("cd /root; n=0; did() { n=$((n+1)); echo $1 $n >> /root/ledger; printf '\\ndid %s %s.\\n' $1 $n; }; "
         "a() { sleep 0.9; did a; }; b() { did b; }; c() { sleep 0.6; did c; }")
 WATCH = ("for p in /proc/[0-9]*; do read c < $p/comm; [ \"$c\" = agent ] && grep VmRSS $p/status && ls $p/fd | wc -l; done 2>/dev/null; echo; cat /root/ledger")
+
+
+def whats_wrong(machine):
+    """When it hangs: whether the machine answers past Already, and how the cluster is."""
+    for words in (f"timeout 15 vx machine exec {machine} -- sh -c 'cat /proc/loadavg; ps -ef 2>/dev/null || ls /proc'", "vx machine list", "vx point list", "vx disk list",
+                  "df -h / /var/lib/virtax", "sudo du -sh /var/lib/virtax", "free -m", "sudo dmesg | tail -25", "systemctl list-units 'virtax*' --no-pager --no-legend",
+                  "sudo journalctl --no-pager -n 150 -o cat -u 'virtax*'"):
+        done = subprocess.run(["bash", "-c", words], capture_output=True, text=True, errors="replace")
+        print(f"--- {words} ({done.returncode})\n{(done.stdout + done.stderr)[-9000:]}", flush=True)
 
 
 def takes(pid):
@@ -118,7 +127,7 @@ class Test(unittest.TestCase):
                     t.until("133;B;", 30); t.read_quiet(1.5); t.type("\x15"); t.read_quiet(0.3); self.look(given, t.pid)
             self.look(given, t.pid)
         except BaseException:
-            print("last acts:", t.events()[-12:], "\n" + "\n".join(t.lines())); raise
+            print("last acts:", t.events()[-12:], "\n" + "\n".join(t.lines())); whats_wrong(self.now()); raise
         self.assertEqual(t.say("$n"), str(len(given)))
         for name, holds in files.items(): self.assertEqual(vx("machine", "exec", self.now(), "--", "cat", name), holds, f"{name} was lost")
         switches = sum(e["what"] == "switch" for e in events + t.events())
@@ -169,7 +178,7 @@ class Test(unittest.TestCase):
                 if time.monotonic() > look: self.compare(kept, pane.pid); look = time.monotonic() + max(8, MINUTES * 3)
             self.compare(kept, pane.pid)
         except BaseException:
-            print("last:", pane.events()[-12:], "\n" + "\n".join(pane.lines())); raise
+            print("last:", pane.events()[-12:], "\n" + "\n".join(pane.lines())); whats_wrong(self.now()); raise
         self.steady()
         for agent in agents: self.assertLess(takes(agent.process.pid)[0], 40000)
         print(f"{number} commands: {len(kept)} kept, {len(noes)} not")
