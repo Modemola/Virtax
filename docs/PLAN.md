@@ -67,6 +67,10 @@ moves of the cursor, no characters that turn the direction of the text. A y coun
 | The machine changed three times | The same |
 | It could not be tried, or the copy did not survive | The same, and says that it is unseen |
 
+An answer is waited for a second. When the line given is known to be the guess, it is waited for as long as the command took,
+four seconds at most: while the next copy is made the machine answers slowly (101 ms in the middle of 60 Enters, against
+18 ms). On computers kept busy on purpose the slowest of 54 Enters took 10.1 s before this rule, and 1.8 s with it.
+
 Guessing was measured first and left out. Replayed over 532 public sessions of coding agents (4,819 commands with their times), a
 guess that knew every command given before in its session would have saved 0 to 3% of the waiting. 25% was the mark set before.
 
