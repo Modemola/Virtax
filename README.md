@@ -139,7 +139,7 @@ in the code.
   them, but only those no other machine shares, and a chain of copies always shares them. After some 80 commands captures failed for
   good. Only the worker's log said why; to a client the point just never got ready. Already counts, and lets the machine be the only
   one for some seconds in time: 81 commands and 80 requests in a row now go through (`test_c6`, `test_9`).
-- **A full pool stops the machine, not the copy.** Copies that are kept hold on to some storage. When a pool of 20 GiB was full, the next
+- **A full pool stops the machine, not the copy.** Copies that are kept hold on to about 150 MiB each. When a pool of 20 GiB was full, the next
   write in the live machine waited, for good. Already looks before each copy and stops making them in time.
 - **A capture holds the machine still for a moment**, and other calls to it are refused just then (`WrongPhase`). Whoever starts
   while an earlier program's copy is still being made has to ask again.
@@ -173,7 +173,7 @@ in the code.
   seen to have changed it. On a disk it is.
 - After about 40 copies the machine is left alone for some seconds before the next: Virtax holds at most 64 layers of a
   machine's memory, each copy adds one, and it puts them together only while no copy shares them.
-- Each copy that was kept holds some of the cluster's storage for good. Already makes none any more when that would leave less than
+- Each copy that was kept holds some of the cluster's storage, about 150 MiB in our test (8 GiB after 53), and we have not seen it given back. Already makes none any more when that would leave less than
   2 GiB free (`ALREADY_ROOM`, in GiB), and says so: a machine whose storage runs out waits at its next write.
 - Each step ahead is a machine that runs, up to three at once; `ALREADY_STEPS=1` keeps it to one.
 - One disk, bash, x86-64.
