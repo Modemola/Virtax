@@ -169,6 +169,9 @@ const QUIET_MOST: u64 = 60_000;
 /// that is thrown away still slows down what the person does next.
 const RESTLESS: u64 = 1_200;
 const KEPT_MOST: usize = 8 << 20;
+const ECHO_MOST: usize = 4096;
+/// Escape, and Ctrl-V, -Q, -X and -]: with the key after them they are one, so nothing may come in between.
+const HALF_A_KEY: &[u8] = b"\x1b\x16\x11\x18\x1d";
 const PASTE: &[u8] = b"\x1b[200~";
 const PASTED: &[u8] = b"\x1b[201~";
 
@@ -316,7 +319,8 @@ impl Brain {
 
     fn show(&mut self, bytes: Vec<u8>) {
         self.wipe();
-        if self.fresh && self.enter.is_none() {
+        // Once it is much longer than what was typed it will never be the same, however long this prompt is left alone.
+        if self.fresh && self.enter.is_none() && self.echo.len() <= self.typed.len() + ECHO_MOST {
             self.echo.extend(&bytes);
         }
         self.do_.push(Action::Show(bytes));
@@ -370,7 +374,8 @@ impl Brain {
             return self.typed(rest.as_bytes());
         }
         for (at, byte) in bytes.iter().enumerate() {
-            if *byte == b'\r' && self.fresh && !self.pasting {
+            let half = self.last_typed.back().is_some_and(|before| HALF_A_KEY.contains(before));
+            if *byte == b'\r' && self.fresh && !self.pasting && !half {
                 let mut out = bytes[..at].to_vec();
                 out.extend_from_slice(ASK);
                 self.do_.push(Action::Type(out));
@@ -503,16 +508,24 @@ impl Brain {
             let line = guess.line.clone();
             self.history.reaches(&line);
         }
+        if kept {
+            guess.kept = guess.ended.is_some();
+        }
         if self.enter.is_none() {
             if kept {
-                guess.kept = guess.ended.is_some();
                 self.extend();
             } else {
                 self.discard(id, Why::Outside);
             }
             return;
         }
-        if !self.is_first(id) || !self.enter.as_ref().is_some_and(|enter| enter.same) {
+        if !self.is_first(id) {
+            if !kept {
+                self.discard(id, Why::Outside);
+            }
+            return;
+        }
+        if !self.enter.as_ref().is_some_and(|enter| enter.same) {
             return;
         }
         if !kept {
@@ -588,7 +601,8 @@ impl Brain {
             self.do_.push(Action::Release);
         }
         self.discard_all(why);
-        if let Some((_, line)) = &enter.line {
+        // An empty line is no command: what is known is of the one before it.
+        if let Some((_, line)) = enter.line.as_ref().filter(|(_, line)| !line.trim().is_empty()) {
             self.history.add(line, Some(self.given.saturating_sub(self.asked)));
             self.history_grew = true;
             self.ran = Some((self.now, false));

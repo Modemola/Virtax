@@ -123,6 +123,28 @@ class Test(unittest.TestCase):
         shell.type(b"(exit 3)\r"); shell.until(b"133;B;2\x07")
         shell.type(b"echo status $?\r"); shell.until(b"\x07status 3\r\n")
 
+    def test_the_status_is_the_commands_whatever_else_runs_at_a_prompt(self):
+        for extra in ("PROMPT_COMMAND='true'", "PROMPT_COMMAND='history -a; false'", "PROMPT_COMMAND=(true false)", "PROMPT_COMMAND='seen=$?'"):
+            with self.subTest(extra):
+                shell = self.shell(extra=extra)
+                for number, (line, status) in enumerate([(b"false", 1), (b"true", 0), (b"(exit 7)", 7)], 2):
+                    shell.type(line + b"\r"); shell.until(b"133;C;"); shell.until(b"133;D;"); shell.until(b"133;B;%d\x07" % number)
+                    self.assertEqual(re.findall(rb"133;D;(\d+)\x07", shell.wrote)[-1], b"%d" % status)
+        shell.type(b"(exit 3)\r"); shell.until(b"133;B;5\x07")
+        shell.type(b"echo saw $seen\r"); shell.until(b"\x07saw 3\r\n")
+
+    def test_a_bell_in_the_line_is_said_as_something_else(self):
+        shell = self.shell()
+        shell.type(b"echo a\x16\x07; echo b\x16\x1b[c"); time.sleep(0.2)
+        self.assertEqual(shell.ask(), (1, "echo a\x01; echo b\x01[c"))
+        shell.type(b"\r"); shell.until(b"133;C;1\x07"); shell.until(b"a\x07\r\nb\x1b[c\r\n")
+
+    def test_the_shells_number_is_written_down_whatever_it_may_not_do(self):
+        shell = self.shell(extra="set -o noclobber")
+        self.assertEqual(open(f"{shell.home}/shell").read().strip(), str(shell.pid))
+        home = shell.home; again = Shell(home, extra="set -o noclobber"); self.addCleanup(again.close)
+        self.assertEqual(open(f"{home}/shell").read().strip(), str(again.pid))
+
     def test_a_switch_looks_like_no_switch(self):
         self.assertIn("hello", self.switched(b"echo hello", "echo hello"))
 

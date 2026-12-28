@@ -13,6 +13,8 @@ use crate::marks::{ASK, CLEAR, Mark, Marks, Piece};
 const LINE: &str = " __already_ask";
 /// How long a shell or an agent may take to answer.
 const ANSWERS: u64 = 5_000;
+/// How long making a copy may take: well under a second is usual.
+const MAKING: u64 = 60_000;
 /// How often a command is tried anew because the machine changed. Then a yes runs it in the machine itself.
 const TRIES: u32 = 3;
 /// More of what a command wrote is not kept: the first and the last of it are.
@@ -77,6 +79,17 @@ impl Files {
     pub fn none(&self) -> bool {
         self.gone + self.changed + self.new + self.started + self.ended == 0
     }
+
+    /// Whether these are the same files and processes. How large they are by now does not count: a log grows.
+    fn same(&self, other: &Self) -> bool {
+        let counts = |it: &Self| (it.gone, it.changed, it.new, it.started, it.ended);
+        let names = |it: &Self| {
+            let mut names: Vec<_> = it.some.iter().map(|it| (it.0, it.3.clone())).collect();
+            names.sort();
+            names
+        };
+        counts(self) == counts(other) && names(self) == names(other)
+    }
 }
 
 /// Why a yes will run the command in the machine itself, and not take over the copy.
@@ -105,6 +118,8 @@ pub enum Say {
     Trying,
     /// The machine changed since the copy was made; what was seen no longer holds.
     Again,
+    /// What it left running did more since it was shown, which is shown next.
+    Meanwhile,
     /// This is what it did. The person is asked now.
     Tried(Did, Option<Unsure>),
     /// They are not asked: it changed nothing and kept to itself.
@@ -146,6 +161,8 @@ enum Stage {
     Judging,
     /// The person is asked.
     Asked,
+    /// They said yes, and something it started still runs in the copy: did that do more than was shown?
+    Rechecking,
     /// They said yes: is the machine as it was, did the copy keep to itself until now, does the machine hold still for
     /// good.
     Holding,
@@ -161,6 +178,8 @@ struct Now {
     /// After a yes, in the machine itself.
     itself: bool,
     tries: u32,
+    /// How often it had done more since it was shown.
+    more: u32,
     marks: Marks,
     /// What was written since the command began.
     said: Vec<u8>,
@@ -271,6 +290,11 @@ impl Asker {
         let asked = now.stage == Stage::Asked;
         match answer {
             Answer::Yes if now.refusing => {}
+            Answer::Yes if asked && now.unsure.is_none() && now.did.files.started > 0 => {
+                let world = now.world;
+                self.stage(Stage::Rechecking);
+                self.do_.push(Action::Seen(world));
+            }
             Answer::Yes if asked && now.unsure.is_none() => self.hold(),
             Answer::Yes if asked => self.itself(),
             Answer::No(why)
@@ -326,6 +350,9 @@ impl Asker {
                     }
                 }
             }
+            Event::Files(id, files) if about(&self.current, id, Stage::Rechecking) => {
+                self.rechecked(Files::read(&files))
+            }
             Event::CopyKept(id, kept) if about(&self.current, id, Stage::Judging) => {
                 if let Some(now) = &mut self.current {
                     now.kept = Some(kept);
@@ -348,7 +375,9 @@ impl Asker {
                     }
                 }
             }
-            Event::Changed(id) if about(&self.current, id, Stage::Asked) => {
+            Event::Changed(id)
+                if about(&self.current, id, Stage::Asked) || about(&self.current, id, Stage::Rechecking) =>
+            {
                 if self
                     .current
                     .as_ref()
@@ -409,6 +438,7 @@ impl Asker {
                 world: 0,
                 itself: false,
                 tries: 0,
+                more: 0,
                 marks: Marks::default(),
                 said: Vec::new(),
                 began: 0,
@@ -445,6 +475,8 @@ impl Asker {
             copy: self.copies,
             of: self.original,
         });
+        self.timers += 1;
+        self.do_.push(Action::After(MAKING, Timer::Enter(self.timers)));
     }
 
     fn stage(&mut self, stage: Stage) {
@@ -543,6 +575,29 @@ impl Asker {
         }
     }
 
+    /// A yes is to what was seen: is that still what it did?
+    fn rechecked(&mut self, files: Option<Files>) {
+        let Some(now) = &mut self.current else {
+            return;
+        };
+        let Some(files) = files else {
+            self.unsure(Unsure::Failed);
+            return;
+        };
+        if files.same(&now.did.files) {
+            self.hold();
+            return;
+        }
+        now.did.files = files;
+        now.more += 1;
+        if now.more >= TRIES {
+            self.unsure(Unsure::Restless);
+        } else {
+            self.say.push(Say::Meanwhile);
+            self.show();
+        }
+    }
+
     fn show(&mut self) {
         // It is the person's turn, for as long as they like.
         self.timers += 1;
@@ -604,13 +659,21 @@ impl Asker {
             return;
         };
         match now.stage {
-            _ if now.itself => self.over(Outcome::Lost),
-            Stage::Looking | Stage::Checking | Stage::Judging => self.unsure(Unsure::Failed),
+            _ if now.itself => {
+                if now.stage == Stage::Checking {
+                    // Or the person's next Enter would run it after all.
+                    self.do_.push(Action::Type(CLEAR.to_vec()));
+                }
+                self.over(Outcome::Lost);
+            }
+            Stage::Making | Stage::Looking | Stage::Checking | Stage::Judging | Stage::Rechecking => {
+                self.unsure(Unsure::Failed);
+            }
             Stage::Holding | Stage::Keeping | Stage::Condemning => {
                 self.do_.push(Action::Release);
                 self.again();
             }
-            Stage::Waiting | Stage::Making | Stage::Running | Stage::Asked => {}
+            Stage::Waiting | Stage::Running | Stage::Asked => {}
         }
     }
 
@@ -623,7 +686,7 @@ impl Asker {
         if in_copy {
             self.do_.push(Action::Discard(now.world, Why::OtherCommand));
         }
-        let seen = now.itself || now.stage == Stage::Asked;
+        let seen = now.itself || matches!(now.stage, Stage::Asked | Stage::Rechecking);
         self.say.push(Say::Over(Reply {
             number: now.request.number,
             did: (seen && now.unsure != Some(Unsure::Failed) || outcome == Outcome::Ran).then_some(now.did),
@@ -639,6 +702,24 @@ impl Now {
         (self.ended, self.files, self.kept) = (None, None, None);
         self.did = Did::default();
     }
+}
+
+/// A command as it is written, for the person who allows it: nothing is left out, and nothing moves the cursor or hides.
+/// What does not show, or shows as something else, is written out by its number.
+#[must_use]
+pub fn written(command: &str) -> String {
+    let mut out = String::new();
+    for c in command.chars() {
+        // These count as letters or signs, and show as nothing.
+        let blank = matches!(c, '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}');
+        let shows = matches!(c, '\n' | '\t' | ' ' | '\\' | '\'' | '"') || !blank && c.escape_debug().len() == 1;
+        if shows {
+            out.push(c);
+        } else {
+            out.extend(c.escape_unicode());
+        }
+    }
+    out
 }
 
 /// Without the sequences that colour it and move the cursor, and of a line written over, only the last.
@@ -668,7 +749,8 @@ pub fn clean(bytes: &[u8]) -> String {
             '\n' | '\t' => out.push(c),
             // Those that turn the direction of what is read, too: what is shown must be what it is.
             c if c.is_control()
-                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') => {}
+                || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}') =>
+                {}
             c => out.push(c),
         }
     }

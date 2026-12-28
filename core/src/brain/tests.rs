@@ -729,3 +729,90 @@ fn a_screen_shown_again_is_not_a_session() {
         [Action::Fork { copy: 2, of: 0 }]
     );
 }
+
+#[test]
+fn an_enter_that_is_part_of_another_key_is_left_alone() {
+    // Ctrl-V, Escape, Ctrl-X and Ctrl-] make one key of themselves and the next: the question for the line would be it.
+    for before in ["\x16", "\x1b", "\x18", "\x1d"] {
+        let (mut brain, _) = at_prompt();
+        let _ = brain.on(typed(&format!("echo a{before}")));
+        assert_eq!(brain.on(typed("\r")), [Action::Type(b"\r".to_vec())]);
+        assert_eq!(
+            brain.on(typed("\r"))[0],
+            Action::Type(ASK.to_vec()),
+            "the next one is an Enter"
+        );
+    }
+}
+
+#[test]
+fn a_line_that_only_begins_like_the_guess_is_not_the_guess() {
+    let mut brain = running();
+    let _ = brain.on(typed("test\r"));
+    // As the shell says a line with a bell in it.
+    let said = brain.on(shown(&says(4, "test\x01; echo other")));
+    assert!(entered(&said) && !said.contains(&Action::Hold(1)), "{said:?}");
+}
+
+#[test]
+fn an_empty_line_says_nothing_of_the_command_before_it() {
+    let mut brain = Brain::guessing(1, History::default(), true);
+    let _ = brain.on(prompt(1));
+    let _ = brain.on(typed("make\r"));
+    let _ = brain.on(shown(&says(1, "make")));
+    later(&mut brain, 4000);
+    let _ = brain.on(prompt(2));
+    let _ = brain.on(typed("\r"));
+    assert!(entered(&brain.on(shown(&says(2, "")))));
+    later(&mut brain, 5);
+    let _ = brain.on(prompt(3));
+    assert_eq!(brain.history.write(), "0 plainly 4000 - make\n");
+}
+
+#[test]
+fn an_answer_about_a_later_step_counts_while_an_enter_waits() {
+    for kept in [true, false] {
+        let (mut brain, _) = three_ahead();
+        let _ = runs(&mut brain, 1, 5, "b");
+        let _ = brain.on(Event::CopyReady(2));
+        let _ = brain.on(Event::CopyShown(2, says(6, "c").into()));
+        later(&mut brain, 1000);
+        let out = "c\r\n\x1b]133;C;6\x07x\r\n\x1b]133;D;0\x07$ \x1b]133;B;7\x07";
+        let _ = brain.on(Event::CopyShown(2, out.into()));
+        let _ = brain.on(typed("b\r"));
+        let _ = brain.on(shown(&says(5, "b")));
+        let _ = brain.on(Event::Held(1, true));
+        let answered = brain.on(Event::CopyKept(2, kept));
+        assert_eq!(answered.contains(&Action::Discard(2, Why::Outside)), !kept);
+        let taken = agreed(&mut brain, 1);
+        assert_eq!(taken[0], Action::Adopt(1));
+        let next = taken.iter().any(|a| matches!(a, Action::Fork { of: 2, .. }));
+        assert_eq!(next, kept, "{taken:?}");
+    }
+}
+
+#[test]
+fn what_is_written_at_a_prompt_left_alone_is_not_kept() {
+    let mut brain = Brain::guessing(1, History::default(), true);
+    let _ = brain.on(prompt(1));
+    for _ in 0..100 {
+        let _ = brain.on(Event::Shown(vec![b'x'; 65536]));
+    }
+    assert!(brain.echo.len() < 200_000, "{}", brain.echo.len());
+}
+
+#[test]
+fn a_command_to_be_forgotten_is_not_guessed() {
+    let mut brain = Brain::guessing(1, History::default(), false);
+    for (n, line) in ["edit", " export KEY=s3cret; ./run", "edit"].iter().enumerate() {
+        let n = n as u64;
+        let _ = brain.on(prompt(n + 1));
+        later(&mut brain, 5000);
+        let _ = brain.on(typed(&format!("{line}\r")));
+        let _ = brain.on(shown(&says(n + 1, line)));
+        later(&mut brain, 2000);
+        let next = brain.on(prompt(n + 2));
+        assert!(!next.iter().any(|a| matches!(a, Action::Fork { .. })), "{next:?}");
+    }
+    assert!(!brain.history.write().contains("s3cret"));
+}

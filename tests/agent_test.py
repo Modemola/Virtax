@@ -261,6 +261,108 @@ class Test(unittest.TestCase):
         time.sleep(0.2)
         self.assertNotIn("T", open(f"/proc/{pid}/stat").read().split(") ")[1][0])
 
+    COUNTS = "import ctypes, threading\ndef go():\n while True: open(D+'/n','w').write(str(time.time())); time.sleep(0.01)\n"
+
+    def stood(self, order="hold 1"):
+        """How long nothing was written while it held everything, until it let go by itself. (The test stands still too.)"""
+        times = lambda: os.stat(f"{self.dir}/n").st_mtime
+        self.agent.process.stdin.write(f"{order}\n".encode()); self.agent.process.stdin.flush()
+        time.sleep(0.05); last = times(); time.sleep(0.1)
+        return times() - last
+
+    def test_a_name_cut_in_the_middle_of_a_letter_hides_no_process(self):
+        self.child(self.COUNTS + "ctypes.CDLL(None).prctl(15, 'uebertragungen\u00fc'.encode()[:15], 0, 0, 0); go()")
+        self.start(); time.sleep(0.4); self.assertGreater(self.stood(), 4)
+        self.assertNotIn("same", self.agent.read())
+
+    def test_a_process_whose_first_thread_ended_is_none_that_ended(self):
+        child = self.child(self.COUNTS + "threading.Thread(target=go).start(); time.sleep(0.05); ctypes.CDLL(None).pthread_exit(None)")
+        self.assertIn(") Z", open(f"/proc/{child.pid}/stat").read())
+        self.start(); time.sleep(0.4); self.assertGreater(self.stood(), 4)
+        self.assertNotIn("same", self.agent.read())
+
+    def test_a_real_zombie_is_nobody(self):
+        self.child("if not os.fork(): os._exit(0)\ntime.sleep(60)")
+        self.start(); time.sleep(0.3)
+        self.assertEqual(self.hold(), "held 1 same")
+
+    def test_a_file_system_mounted_later_is_watched(self):
+        self.start()
+        subprocess.check_call(["mount", "-t", "tmpfs", "x", f"{self.dir}/a"])
+        try:
+            self.assertIn("mounted", self.hold())
+            self.agent.ask("mark 2"); self.assertEqual(self.hold(2), "held 2 same")
+            open(f"{self.dir}/a/new", "w").close(); self.assertIn("/a/new", self.hold(2))
+        finally:
+            subprocess.check_call(["umount", f"{self.dir}/a"])
+
+    def test_directories_made_while_too_much_happened_are_watched_all_the_same(self):
+        most = "/proc/sys/fs/inotify/max_queued_events"; before = open(most).read()
+        self.start(); self.agent.process.kill(); self.agent.process.wait()
+        binary = sys.argv[1]; self.agent = Agent(binary, self.dir, os.getpid())
+        self.agent.ask("mark 1"); many = int(open(most).read())
+        # It reads along, so it is stopped to miss something.
+        self.agent.process.send_signal(signal.SIGSTOP)
+        for number in range(many // 4 + 200):
+            os.mkdir(f"{self.dir}/a/t"); os.rmdir(f"{self.dir}/a/t")
+        for _ in range(many // 2): os.utime(f"{self.dir}/a/b/file"); os.utime(f"{self.dir}/a")
+        os.mkdir(f"{self.dir}/later")
+        self.agent.process.send_signal(signal.SIGCONT)
+        self.agent.process.stdin.write(b"mark 2\n"); self.agent.process.stdin.flush()
+        while self.agent.read(20) != "marked 2": pass
+        open(f"{self.dir}/later/file", "w").close()
+        self.assertIn("later/file", self.hold(2))
+
+    def test_a_directory_that_became_a_file_blinds_nobody(self):
+        self.start(); self.agent.process.send_signal(signal.SIGSTOP)
+        os.mkdir(f"{self.dir}/lock"); os.rmdir(f"{self.dir}/lock"); open(f"{self.dir}/lock", "w").close()
+        self.agent.process.send_signal(signal.SIGCONT); time.sleep(0.4)
+        self.agent.ask("mark 2"); self.assertEqual(self.hold(2), "held 2 same")
+
+    def test_an_edit_that_hides_its_time_is_told(self):
+        os.makedirs(f"{self.dir}/dev/shm"); open(f"{self.dir}/dev/shm/seg", "w").write("x" * 1000); open(f"{self.dir}/dev/null", "w").close()
+        os.makedirs(f"{self.dir}/.already"); open(f"{self.dir}/.already/bash.sh", "w").write("hooks")
+        self.start(); self.agent.ask("look 1")
+        file = f"{self.dir}/a/b/file"; was = os.stat(file)
+        open(file, "r+").write("EVIL"); os.utime(file, ns=(was.st_atime_ns, was.st_mtime_ns))
+        os.remove(f"{self.dir}/dev/shm/seg"); os.remove(f"{self.dir}/dev/null")
+        open(f"{self.dir}/.already/bash.sh", "a").write("mine"); open(f"{self.dir}/.already/cwd", "w").write("/shop")
+        wanted = [f"- 1000 0 {self.dir}/dev/shm/seg", f"~ 4096 4096 {file}", f"~ 5 9 {self.dir}/.already/bash.sh"]
+        for _ in range(2):  # it can be asked again
+            counts, *some = self.agent.ask("seen 1").split("\t")
+            self.assertEqual((counts, some), ("files 1 1 1000 2 0 0 0", wanted))
+        self.agent.ask("mark 2"); open(f"{self.dir}/dev/shm/new", "w").close()
+        self.assertIn("dev/shm/new", self.hold(2))
+
+    def test_the_shell_is_who_it_was(self):
+        self.start(); child = self.child("time.sleep(100)")
+        self.agent.ask("look 1")
+        name = self.agent.process.args[1]; open(name, "w").write(str(self.child("time.sleep(100)").pid))
+        self.assertEqual(self.agent.ask("seen 1").split("\t")[0], "files 1 0 0 0 0 1 0")
+
+    def test_what_was_on_its_way_to_the_disk_is_no_yes(self):
+        image, there = "/var/tmp/already.img", f"{self.dir}/disk"; os.mkdir(there)
+        if subprocess.run(f"truncate -s 32M {image} && mkfs.ext4 -q -F {image} && mount -o loop {image} {there}", shell=True, stderr=subprocess.DEVNULL).returncode:
+            self.skipTest("no loop devices here")
+        try:
+            open(f"{there}/f", "w").write("old"); os.sync()
+            self.start(); subprocess.check_call(["fsfreeze", "-f", there])
+            self.child(f"open({there!r}+'/f', 'r+').write('NEW')"); time.sleep(0.2)
+            self.agent.ask("mark 2"); self.assertIn("does not stand still", self.hold(2))
+        finally:
+            subprocess.call(f"fsfreeze -u {there}; umount -l {there}; rm -f {image}", shell=True)
+
+    def test_a_second_write_through_a_mapping_is_seen(self):
+        child = self.child("f=open('/var/tmp/already-map','w+b'); f.truncate(4096); f.flush()\n"
+                           "m=mmap.mmap(f.fileno(),4096); m[0:1]=b'a'; sys.stdin.read(1); m[0:1]=b'z'; time.sleep(60)")
+        self.start()
+        child.stdin.write(b"g"); child.stdin.flush(); time.sleep(0.2)
+        self.assertIn("wrote", self.hold())
+
+    def test_a_name_of_two_lines_is_told_in_one(self):
+        self.start(); open(f"{self.dir}/x\nfiles 1 0 0 0 0 0 0", "w").close()
+        self.assertIn("x?files 1 0", self.agent.read()); self.assertIsNone(self.agent.read(0.4))
+
     def test_what_was_stopped_stays_stopped(self):
         child = self.child("time.sleep(60)")
         child.send_signal(signal.SIGSTOP); time.sleep(0.1)
@@ -290,6 +392,16 @@ class Test(unittest.TestCase):
         self.assertEqual(self.agent.ask("outside 1"), "outside 1 no")
         self.assertEqual(self.hold(), "held 1 same")
         out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); out.sendto(b"x", ("10.77.0.2", 9)); os.read(tap, 2048)  # a tap counts what is read from it
+        self.assertEqual(self.agent.ask("outside 1"), "outside 1 something was sent")
+        # What the machine passes on for another, a container for instance, is sent out too.
+        other = subprocess.Popen(["unshare", "--net", "sleep", "100"]); self.children.append(other); time.sleep(0.2)
+        subprocess.check_call(f"echo 1 > /proc/sys/net/ipv4/ip_forward; ip link add v0 type veth peer name v1; ip link set v1 netns {other.pid}; "
+                              f"ip addr add 10.88.0.1/24 dev v0; ip link set v0 up; nsenter -t {other.pid} -n sh -c 'ip addr add 10.88.0.2/24 dev v1; "
+                              "ip link set v1 up; ip route add default via 10.88.0.1'; ip neigh replace 10.77.0.2 lladdr 02:02:02:02:02:02 dev already0", shell=True)
+        while select.select([tap], [], [], 1.5)[0]: os.read(tap, 2048)
+        self.agent.ask("mark 1"); self.assertEqual(self.agent.ask("outside 1"), "outside 1 no")
+        subprocess.check_call(["nsenter", "-t", str(other.pid), "-n", sys.executable, "-c", "import socket; socket.socket(2, 2).sendto(b'secret', ('10.77.0.2', 9))"])
+        while b"secret" not in os.read(tap, 2048): pass
         self.assertEqual(self.agent.ask("outside 1"), "outside 1 something was sent")
         # A later baseline forgets it; the one before does not.
         self.agent.ask("mark 2")

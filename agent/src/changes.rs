@@ -1,11 +1,12 @@
 //! A baseline of the machine, and what differs from it.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use crate::files::Files;
+use crate::files::{self, Files};
 use crate::processes::{self, Frozen, Process};
 
 /// How many baselines of the network are kept: more than a chain of copies is long.
@@ -14,6 +15,8 @@ const NETWORKS: usize = 16;
 pub struct Watch {
     files: Files,
     shell_pid_file: PathBuf,
+    /// The shell's number and start: what the file says later is of no account while that one lives.
+    shell: Cell<Option<(i32, u64)>>,
     id: String,
     processes: BTreeMap<i32, Process>,
     /// As it was at the last few baselines. A copy has those of what it was made of, so it can answer for all it sent
@@ -28,6 +31,7 @@ impl Watch {
         Ok(Self {
             files: Files::new(root)?,
             shell_pid_file,
+            shell: Cell::new(None),
             id: String::new(),
             processes: BTreeMap::new(),
             networks: VecDeque::new(),
@@ -48,12 +52,24 @@ impl Watch {
     }
 
     pub fn shell(&self) -> Option<i32> {
-        fs::read_to_string(&self.shell_pid_file).ok()?.trim().parse().ok()
+        let started = |pid: i32| processes::one(pid).filter(|it| !it.dead).map(|it| it.started);
+        if let Some((pid, since)) = self.shell.get()
+            && started(pid) == Some(since)
+        {
+            return Some(pid);
+        }
+        let pid = fs::read_to_string(&self.shell_pid_file).ok()?.trim().parse().ok()?;
+        self.shell.set(started(pid).map(|since| (pid, since)));
+        Some(pid)
     }
 
     pub fn mark(&mut self, id: &str) -> io::Result<()> {
-        let _ = self.files.changed();
+        self.files.begin();
         self.files.let_go();
+        // A write through a mapping is counted when it is the first since the disk has the page.
+        for path in processes::mapped(&self.look()) {
+            files::sync(&path);
+        }
         self.id = id.to_owned();
         self.change = None;
         self.processes = self.look();
@@ -63,6 +79,11 @@ impl Watch {
             self.networks.pop_front();
         }
         Ok(())
+    }
+
+    /// Reads what there is to read once a change is known, so that it does not pile up and new directories are watched.
+    pub fn keep_up(&mut self) {
+        let _ = self.files.changed();
     }
 
     pub fn freeze(&self) -> Frozen {
@@ -75,12 +96,7 @@ impl Watch {
         let shell = self.shell();
         let mut all = processes::all();
         all.retain(|pid, it| {
-            !it.kernel
-                && *pid != 1
-                && *pid != own
-                && !processes::is_guard(*pid)
-                && Some(*pid) != shell
-                && it.state != 'Z'
+            !it.kernel && *pid != 1 && *pid != own && !processes::is_guard(*pid) && Some(*pid) != shell && !it.dead
         });
         all
     }
@@ -178,6 +194,9 @@ impl Network {
                 ]),
                 of(&[
                     "Ip:OutRequests",
+                    // For others, such as containers.
+                    "Ip:ForwDatagrams",
+                    "Ip6OutForwDatagrams",
                     "Tcp:OutSegs",
                     "Tcp:RetransSegs",
                     "Udp6OutDatagrams",

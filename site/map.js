@@ -11,13 +11,19 @@ class DiskMap {
     this.moves = new Set(); this.frame = 0; this.drawn = 0;
     this.seed = Float32Array.from({ length: Files }, (_, n) => (Math.sin(n * 127.1) * 43758.5453) % 1).map(Math.abs);
     this.gl = canvas.getContext("webgl", { alpha: true, antialias: false, powerPreference: "low-power" });
-    if (!this.gl || !this.setup()) {  // no graphics card to be had, or one that will not take this: a canvas of its own, drawn plainly
-      this.gl = null; const plain = canvas.cloneNode(); canvas.replaceWith(plain); this.canvas = canvas = plain; this.flat = plain.getContext("2d");
-    }
-    canvas.addEventListener("webglcontextlost", event => event.preventDefault());
-    canvas.addEventListener("webglcontextrestored", () => { this.setup(); this.fit(); });
-    this.resized = new ResizeObserver(() => this.fit()); this.fit(); this.resized.observe(canvas.parentElement);
+    canvas.addEventListener("webglcontextlost", event => { event.preventDefault(); this.wait(); });
+    canvas.addEventListener("webglcontextrestored", () => { clearTimeout(this.lost); if (!this.gl) return; if (!this.setup()) this.plainly(); this.fit(); });
+    if (!this.gl || !this.setup()) this.plainly();
+    this.resized = new ResizeObserver(() => this.fit()); this.fit(); this.resized.observe(this.canvas.parentElement);
+    // On another screen, or zoomed, the pixels are others though the page may be as large.
+    const finer = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => { this.fit(); finer(); }, { once: true }); finer();
   }
+
+  // No graphics card to be had, or one that will not take this: a canvas of its own, drawn plainly.
+  plainly() { const plain = this.canvas.cloneNode(); this.gl = null; this.canvas.replaceWith(plain); this.canvas = plain; this.flat = plain.getContext("2d"); }
+
+  // The browser took the graphics card away. It mostly gives it back soon; if it does not while the page is looked at, it goes on without.
+  wait() { clearTimeout(this.lost); this.lost = setTimeout(() => { if (document.hidden) return this.wait(); this.plainly(); this.fit(); }, 3000); }
 
   setup() {
     const gl = this.gl, make = (type, text) => { const it = gl.createShader(type); gl.shaderSource(it, text); gl.compileShader(it); return it; };
@@ -175,6 +181,6 @@ class DiskMap {
   }
   leave() { if (this.now.near) this.to("near", 0, 300); }
 
-  set(values) { for (const it of this.moves) it.done(); this.moves.clear(); Object.assign(this.now, values); this.draw(); }
+  set(values) { for (const it of this.moves) { if (it.name === "near") this.now.near = it.value; it.done(); } this.moves.clear(); Object.assign(this.now, values); this.draw(); }
 }
 const calm = matchMedia("(prefers-reduced-motion: reduce)");

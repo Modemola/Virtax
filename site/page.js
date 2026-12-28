@@ -22,9 +22,13 @@ $("dots").replaceChildren(...steps.map(() => document.createElement("li")));
 const place = event => { const box = $("map").getBoundingClientRect(); return [event.clientX - box.left, event.clientY - box.top]; }, room = document.querySelector(".map");
 room.addEventListener("pointermove", event => { if (event.pointerType === "mouse") map.hover(...place(event)); });
 room.addEventListener("pointerleave", () => map.leave()); room.addEventListener("pointerdown", event => map.wave(...place(event)));
-const tags = (a, b) => { $("plateA").firstElementChild.textContent = a; if (b) $("plateB").firstElementChild.textContent = b; $("plateB").style.opacity = b ? 1 : 0; };
-const may = on => { open = on; $("no").disabled = $("yes").disabled = !on; };
-const offer = (text, then) => { $("next").hidden = !text; $("keys").style.visibility = text ? "hidden" : ""; $("next").textContent = text; after = then; };
+const tags = (a, b) => { $("plateA").firstElementChild.textContent = a; if (b) $("plateB").firstElementChild.textContent = b; $("plateB").style.opacity = b ? 1 : 0; $("plateB").setAttribute("aria-hidden", !b); };
+// Who answers by the keyboard, or a screen reader, goes on from there: a button that goes away hands them to the next one.
+const byKeys = event => !event.detail, twice = event => event.detail > 1;
+const hand = id => { const on = document.activeElement; if (!on || on === document.body || on.disabled || on.hidden) $(id).focus({ preventScroll: true }); };
+let keyed = false;
+const may = on => { open = on; $("no").disabled = $("yes").disabled = !on; if (on && keyed) hand("no"); };
+const offer = (text, then) => { $("next").hidden = !text; $("keys").style.visibility = text ? "hidden" : ""; $("next").textContent = text; after = then; if (text && keyed) hand("next"); };
 
 async function show(number) {
   const mine = ++run, step = steps[at = number], still = () => mine === run;
@@ -60,9 +64,13 @@ async function answer(key) {
   if (last) { $("ask").textContent = "All done: best month March 2026. And the shop is still there."; return offer("Start again", () => show(0)); }
   offer("See what it asks next", () => show(at + 1));
 }
-$("no").onclick = () => answer("n"); $("yes").onclick = () => answer("y"); $("next").onclick = () => after?.();
+for (const [id, then] of [["no", () => answer("n")], ["yes", () => answer("y")], ["next", () => after?.()]]) $(id).onclick = event => { if (twice(event)) return; keyed = byKeys(event); then(); };
 let seen = true; const stage = new IntersectionObserver(([it]) => seen = it.isIntersecting); stage.observe($("stage"));
-addEventListener("keydown", event => { if (seen && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && /^[yn]$/i.test(event.key)) answer(event.key.toLowerCase()); });
+addEventListener("keydown", event => {
+  const on = document.activeElement, mine = !on || on === document.body || $("stage").contains(on);
+  if (event.repeat && (event.key === "Enter" || event.key === " ") && on?.tagName === "BUTTON") event.preventDefault();  // held down, it is one answer
+  if (seen && mine && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && /^[yn]$/i.test(event.key)) answer(event.key.toLowerCase());
+});
 
 // --- Your own typing: demo/recordings/changed.json, and the last command of already.cast.
 let typing = 0;
@@ -74,20 +82,20 @@ function guess() {
   typing++; const last = prompt(), it = document.createElement("span"); it.className = "guess"; it.textContent = " python3 report.py  ✓ 2.3 s  report: 12 months, best 2026-03"; last.append(it);
   $("order").disabled = false; $("enter").textContent = "Press Enter"; $("enter").disabled = false; $("enter").dataset.is = "ready";
 }
-$("order").onclick = async () => {
+$("order").onclick = async event => {
   if ($("enter").dataset.is === "over") guess();
-  const mine = ++typing; $("order").disabled = true; $("enter").dataset.is = "changed";
+  const mine = ++typing; $("order").disabled = true; $("enter").dataset.is = "changed"; if (byKeys(event)) hand("enter");
   $("term").querySelector(".guess")?.classList.add("gone"); await wait(450); if (mine !== typing) return;
   prompt(line("A big order for July came in. The guess is thrown away.", "news"));
 };
-$("enter").onclick = async () => {
+$("enter").onclick = async event => {
   const is = $("enter").dataset.is, mine = ++typing; if (is === "over") return guess();
   $("order").disabled = $("enter").disabled = true;
   const typed = line("shop# python3 report.py");
   if (is === "changed") { $("term").replaceChildren(typed, line("running...", "guess")); await wait(2170); if (mine !== typing) return; }
   prompt(typed, line(`report: 12 months, best ${is === "changed" ? "2026-07" : "2026-03"}`),
-    line(is === "changed" ? "2.2 s after Enter. It ran anew, and July is right." : "29 ms after Enter, in the recorded run.", "news"));
-  $("enter").dataset.is = "over"; $("enter").disabled = $("order").disabled = false; $("enter").textContent = "Try again";
+    line(is === "changed" ? "2.2 s after Enter. It ran anew, and July is right." : "9 ms after Enter, in the recorded run.", "news"));
+  $("enter").dataset.is = "over"; $("enter").disabled = $("order").disabled = false; $("enter").textContent = "Try again"; if (byKeys(event)) hand("enter");
 };
 guess();
 
@@ -124,6 +132,7 @@ $("steps").children[3].click();
 $("bars").innerHTML = [["Change code, run its tests", 49, 53], ["Change C, build it, run it", 22, 28], ["Get a database migration right", 19, 43], ["Just look around, nothing repeated", 0, 0]]
   .map(([what, low, high]) => `<div class="bar"><span>${what}</span><div>${high ? `<i class="most" style="width:${high}%"></i><i style="width:${low}%"></i><b style="left:calc(${high}% + 12px)">${low} to ${high}%</b>` : '<b class="none">no difference</b>'}</div></div>`).join("");
 
-$("copy").onclick = async () => { try { await navigator.clipboard.writeText($("code").textContent); $("copy").textContent = "Copied"; } catch { getSelection().selectAllChildren($("code")); $("copy").textContent = "Selected"; } setTimeout(() => $("copy").textContent = "Copy", 1600); };
+let copied = 0;
+$("copy").onclick = async () => { try { await navigator.clipboard.writeText($("code").textContent); $("copy").textContent = "Copied"; } catch { getSelection().selectAllChildren($("code")); $("copy").textContent = "Selected"; } clearTimeout(copied); copied = setTimeout(() => $("copy").textContent = "Copy", 1600); };
 show(0);
 }

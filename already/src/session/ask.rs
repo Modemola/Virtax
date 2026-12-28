@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use already_core::asking::{Answer, Asker, Did, Outcome, Reply, Request, Say, Unsure, clean};
+use already_core::asking::{Answer, Asker, Did, Outcome, Reply, Request, Say, Unsure, clean, written};
 use already_core::brain::Event;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -36,16 +36,15 @@ const LONGEST: u64 = 1 << 20;
 
 /// Where an agent's side finds the person's, by the name the machine is given to both.
 pub fn socket(machine: &str) -> PathBuf {
-    let word: String = machine
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
+    // Another name is another file.
+    let mut word = String::new();
+    for byte in machine.bytes() {
+        if byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-' {
+            word.push(char::from(byte));
+        } else {
+            word += &format!("%{byte:02X}");
+        }
+    }
     state().join(format!("{word}.ask"))
 }
 
@@ -110,6 +109,8 @@ struct Pane {
     /// The request went away while they typed: the rest of that line is for nobody.
     unheard: bool,
     tries: Option<Instant>,
+    /// For the shell to be free.
+    waits: bool,
     answered: Option<Instant>,
 }
 
@@ -147,6 +148,7 @@ async fn pane(
         reason: None,
         unheard: false,
         tries: None,
+        waits: false,
         answered: None,
     };
     let (mut number, mut yes, mut no) = (0, 0, 0);
@@ -169,7 +171,7 @@ async fn pane(
          {DIM}Give your agent this MCP server:  already mcp {word}\nWith Claude Code:  claude mcp add {word} -- already mcp {word}\nCtrl-C ends.{END}\n",
         clean(word.as_bytes())
     ));
-    let why = loop {
+    let why = 'all: loop {
         let actions = tokio::select! {
             typed = keys.recv() => {
                 let Some(bytes) = typed else { break String::new() };
@@ -206,6 +208,7 @@ async fn pane(
                 }
                 Asks::Gone(number) => {
                     replies.remove(&number);
+                    whys.remove(&number);
                     asker.forget(number)
                 }
             },
@@ -236,7 +239,9 @@ async fn pane(
             _ = ended.recv() => break String::new(),
         };
         for action in actions {
-            session.act(action).await?;
+            if let Err(error) = session.act(action).await {
+                break 'all error.to_string();
+            }
         }
         for say in asker.say() {
             if let Say::Over(reply) = &say {
@@ -249,12 +254,15 @@ async fn pane(
                 }
             }
             pane.show(&say, asker.current(), &whys);
+            if let Say::Over(reply) = &say {
+                whys.remove(&reply.number);
+            }
         }
     };
     drop(raw);
     // Whoever still waits is told so, by the end of the connection.
     drop(replies);
-    session.finish(&mut makes).await;
+    session.finish(&mut makes, &mut hears).await;
     if !why.is_empty() {
         eprintln!("\nalready: {why}");
     }
@@ -303,7 +311,9 @@ impl Pane {
                     ));
                     self.reason = Some(String::new());
                 }
-                (b'n' | b'N', None) if self.tries.take().is_some() => return Some(Some(Answer::No(String::new()))),
+                (b'n' | b'N', None) if self.tries.take().is_some() || std::mem::take(&mut self.waits) => {
+                    return Some(Some(Answer::No(String::new())));
+                }
                 _ => {}
             }
         }
@@ -334,10 +344,12 @@ impl Pane {
                     ));
                 }
                 if matches!(say, Say::Busy) {
+                    self.waits = true;
                     out(&format!(
-                        "  {DIM}the shell is busy; it is tried once that has ended{END}\n"
+                        "  {DIM}the shell is busy; it is tried once that has ended   (n: do not){END}\n"
                     ));
                 } else {
+                    self.waits = false;
                     self.tries = Some(Instant::now());
                 }
             }
@@ -349,6 +361,9 @@ impl Pane {
                     "{quiet}  {YELLOW}your machine changed since; trying it again{END}\n"
                 ));
             }
+            Say::Meanwhile => out(&format!(
+                "  {YELLOW}what it left running did more since you were shown; this is all of it:{END}\n"
+            )),
             Say::Tried(did, unsure) => {
                 self.tries = None;
                 self.reason = None;
@@ -366,7 +381,7 @@ impl Pane {
             Say::Over(reply) => {
                 let since = self.answered.take().map_or(0, |at| at.elapsed().as_millis());
                 self.unheard = self.reason.is_some();
-                (self.asked, self.tries, self.reason) = (None, None, None);
+                (self.asked, self.tries, self.reason, self.waits) = (None, None, None, false);
                 out(&match (&reply.outcome, &reply.did) {
                     (Outcome::Ran, Some(did)) => format!(
                         "  {GREEN}done: the agent goes on, {since} ms later{END} {DIM}(status {}){END}\n",
@@ -385,7 +400,7 @@ impl Pane {
 
 /// The command, all of it that fits, with nothing in it that could hide the rest.
 fn command(text: &str) -> String {
-    let text = clean(text.as_bytes());
+    let text = written(text);
     let lines: Vec<&str> = text.trim_end().lines().collect();
     let mut shown = lines
         .iter()
@@ -541,5 +556,37 @@ fn told(reply: &Reply) -> Value {
         Outcome::Lost => {
             json!({"text": "The machine did not answer. Whether the command has run is not known.", "failed": true})
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_whole_command_is_shown() {
+        for hides in [
+            "rm -rf /shop #\recho hello",
+            "echo hello \x1b]; rm -rf /shop; : \x07",
+            "echo #\x1b]\nrm -rf /shop",
+        ] {
+            let shown = command(hides);
+            assert!(
+                shown.contains("rm -rf /shop") && !shown.contains(['\r', '\x1b', '\x07']),
+                "{shown:?}"
+            );
+        }
+        assert_eq!(command("a \"b\"\n  c\n"), "a \"b\"\n                  c");
+        assert!(command(&"x\n".repeat(70)).contains("and 10 more lines that are not shown"));
+    }
+
+    #[test]
+    fn each_machine_has_its_own_socket() {
+        let names = ["web.prod", "web_prod", "web/prod", "web%2Eprod", "../x"].map(socket);
+        let folder = names[0].parent();
+        for (at, name) in names.iter().enumerate() {
+            assert!(!names[..at].contains(name) && name.parent() == folder, "{name:?}");
+        }
+        assert!(names[1].ends_with("web_prod.ask"));
     }
 }

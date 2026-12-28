@@ -151,7 +151,9 @@ shows them, with `-already-` in their names.
 ## Tests
 
 `cargo test -p already-core`, `tests/shell_test.py`, `tests/agent_test.py`, `tests/mcp_test.py` (with the official MCP client), and on
-a real cluster `tests/e2e_test.py`, `tests/ask_test.py` and `tests/try_test.py`; [the workflow](.github/workflows/already.yml) runs all of them for every change.
+a real cluster `tests/e2e_test.py`, `tests/ask_test.py`, `tests/try_test.py` and `tests/soak_test.py`, a bot that uses it at random
+for eight minutes. [The workflow](.github/workflows/already.yml) runs all of them whenever the program changes. The demo page has
+`tests/site_test.js` and `tests/site_soak.js`, five more bots, run by [its own](.github/workflows/site.yml).
 
 ## What came before
 

@@ -18,9 +18,9 @@ WORK = ("cd /root; n=0; did() { n=$((n+1)); echo $1 $n >> /root/ledger; printf '
 WATCH = ("for p in /proc/[0-9]*; do read c < $p/comm; [ \"$c\" = agent ] && grep VmRSS $p/status && ls $p/fd | wc -l; done 2>/dev/null; echo; cat /root/ledger")
 
 
-def whats_wrong(machine):
+def whats_wrong(machine, pid):
     """When it hangs: whether the machine answers past Already, and how the cluster is."""
-    for words in (f"timeout 15 vx machine exec {machine} -- sh -c 'cat /proc/loadavg; ps -ef 2>/dev/null || ls /proc'", "vx machine list", "vx point list", "vx disk list",
+    for words in (f"cd /proc/{pid}/task; for t in *; do echo $t $(cat $t/comm $t/wchan; grep State $t/status); done; ss -tnp | grep already", f"timeout 15 vx machine show {machine}", f"timeout 15 vx machine exec {machine} -- sh -c 'cat /proc/loadavg; ps -ef 2>/dev/null || ls /proc'", "vx machine list", "vx point list", "vx disk list",
                   "df -h / /var/lib/virtax", "sudo du -sh /var/lib/virtax", "free -m", "sudo dmesg | tail -25", "systemctl list-units 'virtax*' --no-pager --no-legend",
                   "sudo journalctl --no-pager -n 150 -o cat -u 'virtax*'"):
         done = subprocess.run(["bash", "-c", words], capture_output=True, text=True, errors="replace")
@@ -36,7 +36,7 @@ def takes(pid):
 class Test(unittest.TestCase):
     def setUp(self):
         print(f"seed {SEED}, {MINUTES} minutes", flush=True)
-        self.random = random.Random(SEED); self.done = {}; self.seen = []; self.inside = []; self.most = 0
+        self.random = random.Random(SEED); self.done = {}; self.acts = []; self.seen = []; self.inside = []; self.most = 0
         self.base = e2e_test.Test("test_1_right_guesses_one_after_another"); self.base._testMethodName = self._testMethodName
         self.base.setUp(); self.machine, self.state = self.base.machine, self.base.state
 
@@ -77,7 +77,7 @@ class Test(unittest.TestCase):
         def gives(name):
             nonlocal last
             given.append(f"{name} {len(given) + 1}"); last = name
-            t.until(f"\r\ndid {given[-1]}.\r\n", 40)
+            t.until(f"\r\ndid {given[-1]}.", 40)  # what is typed ahead may stand before the line's end
         def think(most): t.read_quiet(rnd.uniform(0, most))
         def next_():
             nonlocal cycle
@@ -117,7 +117,7 @@ class Test(unittest.TestCase):
         killed, look = False, 0
         try:
             while time.monotonic() < end:
-                act = rnd.choice(acts); self.done[act.__name__] = self.done.get(act.__name__, 0) + 1; act()
+                act = rnd.choice(acts); self.acts.append(act.__name__); self.done[act.__name__] = self.done.get(act.__name__, 0) + 1; act()
                 if time.monotonic() > look: self.look(given, t.pid); look = time.monotonic() + max(8, MINUTES * 3)
                 # Once, late, the program is killed and started again: the session goes on.
                 if not killed and time.monotonic() > begun + MINUTES * 60 * 0.8:
@@ -127,7 +127,7 @@ class Test(unittest.TestCase):
                     t.until("133;B;", 30); t.read_quiet(1.5); t.type("\x15"); t.read_quiet(0.3); self.look(given, t.pid)
             self.look(given, t.pid)
         except BaseException:
-            print("last acts:", t.events()[-12:], "\n" + "\n".join(t.lines())); whats_wrong(self.now()); raise
+            print("last acts:", t.events()[-12:], "\n" + "\n".join(t.lines())); print("did last:", self.acts[-12:], "\nwrote last:", t.wrote[-700:]); whats_wrong(self.now(), t.pid); raise
         self.assertEqual(t.say("$n"), str(len(given)))
         for name, holds in files.items(): self.assertEqual(vx("machine", "exec", self.now(), "--", "cat", name), holds, f"{name} was lost")
         switches = sum(e["what"] == "switch" for e in events + t.events())
@@ -178,7 +178,7 @@ class Test(unittest.TestCase):
                 if time.monotonic() > look: self.compare(kept, pane.pid); look = time.monotonic() + max(8, MINUTES * 3)
             self.compare(kept, pane.pid)
         except BaseException:
-            print("last:", pane.events()[-12:], "\n" + "\n".join(pane.lines())); whats_wrong(self.now()); raise
+            print("last:", pane.events()[-12:], "\n" + "\n".join(pane.lines())); whats_wrong(self.now(), pane.pid); raise
         self.steady()
         for agent in agents: self.assertLess(takes(agent.process.pid)[0], 40000)
         print(f"{number} commands: {len(kept)} kept, {len(noes)} not")

@@ -42,67 +42,23 @@ fn text(id: &Value, text: &str, failed: bool) {
 
 pub fn run(machine: &str, socket: &PathBuf) {
     let calls = Calls::default();
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
-        if line.trim().is_empty() {
+    let mut read = std::io::stdin().lock();
+    let mut line = Vec::new();
+    while let Ok(1..) = read.read_until(b'\n', &mut line) {
+        let said = std::mem::take(&mut line);
+        if said.trim_ascii().is_empty() {
             continue;
         }
-        let Ok(message) = serde_json::from_str::<Value>(&line) else {
-            say(&json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "not JSON"}}));
-            continue;
-        };
-        let (method, params) = (message["method"].as_str().unwrap_or_default(), &message["params"]);
-        let Some(id) = message.get("id") else {
-            if method == "notifications/cancelled"
-                && let Some(call) = calls
-                    .lock()
-                    .ok()
-                    .and_then(|mut calls| calls.remove(&params["requestId"].to_string()))
-            {
-                let _ = call.shutdown(Shutdown::Both);
-            }
-            continue;
-        };
-        match method {
-            "initialize" => {
-                let wanted = params["protocolVersion"].as_str().unwrap_or_default();
-                let version = VERSIONS.iter().find(|it| **it == wanted).unwrap_or(&VERSIONS[0]);
-                result(
-                    id,
-                    &json!({"protocolVersion": version, "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "already", "version": env!("CARGO_PKG_VERSION")},
-                        "instructions": format!("Commands given to `run` go to the machine {machine}, after a person has seen what they do.")}),
-                );
-            }
-            "ping" => result(id, &json!({})),
-            "tools/list" => result(
-                id,
-                &json!({"tools": [{"name": "run", "title": "Run in the machine", "description": TOOL, "inputSchema": {
-                    "type": "object", "required": ["command", "why"], "properties": {
-                        "command": {"type": "string", "description": "The command, for bash. It may have several lines."},
-                        "why": {"type": "string", "description": "What it is for, in one short sentence, for the person who decides."}}}}]}),
-            ),
-            "tools/call" if params["name"] == "run" => {
-                let asked = json!({"command": params["arguments"]["command"], "why": params["arguments"]["why"]});
-                match UnixStream::connect(socket) {
-                    Ok(stream) => call(id.clone(), &params["_meta"]["progressToken"], stream, &asked, &calls),
-                    Err(_) => text(
-                        id,
-                        &format!(
-                            "Nobody is there to say yes. Ask the person to run `already ask {machine}` in a terminal, then try again."
-                        ),
-                        true,
-                    ),
+        match serde_json::from_slice::<Value>(&said) {
+            // Several at once, as one version of the protocol has it.
+            Ok(Value::Array(all)) if !all.is_empty() => {
+                for message in &all {
+                    hear(message, machine, socket, &calls);
                 }
             }
-            "tools/call" => {
-                say(&json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": "there is no such tool"}}))
-            }
-            // An answer to something never asked.
-            "" => {}
-            _ => say(
-                &json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "there is no such method"}}),
-            ),
+            Ok(message @ Value::Object(_)) => hear(&message, machine, socket, &calls),
+            Ok(_) => say(&json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "not a request"}})),
+            Err(_) => say(&json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "not JSON"}})),
         }
     }
     // Nobody is there to hear the answers.
@@ -110,6 +66,60 @@ pub fn run(machine: &str, socket: &PathBuf) {
         for call in calls.values() {
             let _ = call.shutdown(Shutdown::Both);
         }
+    }
+}
+
+fn hear(message: &Value, machine: &str, socket: &PathBuf, calls: &Calls) {
+    let (method, params) = (message["method"].as_str().unwrap_or_default(), &message["params"]);
+    let Some(id) = message.get("id") else {
+        if method == "notifications/cancelled"
+            && let Some(call) = calls
+                .lock()
+                .ok()
+                .and_then(|mut calls| calls.remove(&params["requestId"].to_string()))
+        {
+            let _ = call.shutdown(Shutdown::Both);
+        }
+        return;
+    };
+    match method {
+        "initialize" => {
+            let wanted = params["protocolVersion"].as_str().unwrap_or_default();
+            let version = VERSIONS.iter().find(|it| **it == wanted).unwrap_or(&VERSIONS[0]);
+            result(
+                id,
+                &json!({"protocolVersion": version, "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "already", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": format!("Commands given to `run` go to the machine {machine}, after a person has seen what they do.")}),
+            );
+        }
+        "ping" => result(id, &json!({})),
+        "tools/list" => result(
+            id,
+            &json!({"tools": [{"name": "run", "title": "Run in the machine", "description": TOOL, "inputSchema": {
+                "type": "object", "required": ["command", "why"], "properties": {
+                    "command": {"type": "string", "description": "The command, for bash. It may have several lines."},
+                    "why": {"type": "string", "description": "What it is for, in one short sentence, for the person who decides."}}}}]}),
+        ),
+        "tools/call" if params["name"] == "run" => {
+            let asked = json!({"command": params["arguments"]["command"], "why": params["arguments"]["why"]});
+            match UnixStream::connect(socket) {
+                Ok(stream) => call(id.clone(), &params["_meta"]["progressToken"], stream, &asked, calls),
+                Err(_) => text(
+                    id,
+                    &format!(
+                        "Nobody is there to say yes. Ask the person to run `already ask {machine}` in a terminal, then try again."
+                    ),
+                    true,
+                ),
+            }
+        }
+        "tools/call" => {
+            say(&json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": "there is no such tool"}}))
+        }
+        // An answer to something never asked.
+        "" => {}
+        _ => say(&json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "there is no such method"}})),
     }
 }
 
