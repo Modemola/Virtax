@@ -376,7 +376,10 @@ impl Session {
             "condemned" if from == self.now.id => Some(Event::Condemned(id, why == "yes")),
             "looked" if from == id => Some(Event::Looked(id)),
             "files" if from == id => Some(Event::Files(id, why.to_owned())),
-            "outside" if from == id => Some(Event::CopyKept(id, why == "no")),
+            "outside" if from == id => {
+                self.note("answered", &format!(",\"for\":{id},\"outside\":{why:?}"));
+                Some(Event::CopyKept(id, why == "no"))
+            }
             _ => None,
         }
     }
@@ -464,8 +467,12 @@ impl Session {
                     self.clear(copy);
                 }
             }
-            Action::Hold(id) => self.now.agent(format!("hold {id}")).await,
+            Action::Hold(id) => {
+                self.note("hold", &format!(",\"for\":{id}"));
+                self.now.agent(format!("hold {id}")).await;
+            }
             Action::Condemn(id) => {
+                self.note("condemn", &format!(",\"for\":{id}"));
                 reach("held");
                 self.now.agent(format!("condemn {id}")).await;
             }
@@ -489,6 +496,7 @@ impl Session {
             Action::Count => self.now.agent(format!("pages {}", self.now.id)).await,
             Action::Release => self.now.agent("release".to_owned()).await,
             Action::AskCopy(id) => {
+                self.note("ask", &format!(",\"for\":{id}"));
                 if let Some(copy) = self.copies.get(&id) {
                     copy.agent(format!("outside {id}")).await;
                 }
