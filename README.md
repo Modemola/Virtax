@@ -149,6 +149,8 @@ shows them, with `-already-` in their names.
   seen to have changed it. On a disk it is.
 - After about 40 copies the machine is left alone for some seconds before the next: Virtax holds at most 64 layers of a
   machine's memory, each copy adds one, and it puts them together only while no copy shares them.
+- Each copy that was kept holds some of the cluster's storage for good. Already makes none any more when that would leave less than
+  2 GiB free (`ALREADY_ROOM`, in GiB), and says so: a machine whose storage runs out waits at its next write.
 - Each step ahead is a machine that runs, up to three at once; `ALREADY_STEPS=1` keeps it to one.
 - One disk, bash, x86-64.
 
