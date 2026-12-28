@@ -55,6 +55,11 @@ Copies form a chain: each is made of the one before, once its command has ended.
 link, and the rest of the chain stands, since it was made of that very machine. Both promises are kept at every link: the
 machine a copy was made of is watched from then on, whether the person is in it yet or not, and whatever makes a copy
 useless makes all after it so.
+- Virtax holds at most 64 layers of a machine's memory, and each copy adds one, to the machine and to the copy. It puts them
+  together by itself, but only those no other machine shares, and here the next copy nearly always shares them. So Already
+  counts. From 40 on it makes no new copy until the machine has been the only one for 6 seconds, also without the point it was
+  started from. The soak test found this: after some 80 copies no more could be made, and Virtax says so only in its own log.
+- The machine is held still while it is copied. Who opens a session at that moment waits until it runs again.
 
 ## When an agent asks
 
