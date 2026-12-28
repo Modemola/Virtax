@@ -148,6 +148,7 @@ impl Session {
         let until = Instant::now() + SETTLES;
         let (heard, hears, now, again) = loop {
             let machine = runs_again(client, machine.clone()).await?;
+            reach("opening");
             // New each time: what a try that failed still hears goes nowhere.
             let (heard, hears) = mpsc::channel(1024);
             match World::enter(client, machine, size, &options.agent, &heard).await {

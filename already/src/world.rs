@@ -484,7 +484,8 @@ pub async fn runs_again(client: &Client, machine: Machine) -> Result<Machine, Fa
         if machine.phase == Phase::Running {
             return Ok(machine);
         }
-        if machine.wanted != Phase::Running && machine.phase == machine.wanted {
+        // One that is paused may be only for a moment.
+        if machine.phase == machine.wanted && machine.phase != Phase::Paused {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
