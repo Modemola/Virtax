@@ -219,6 +219,7 @@ fn unanswered(took: u64, line: &str) -> (Brain, Vec<Action>) {
         1,
         b"$ test\r\n\x1b]133;C;4\x07ok\r\n\x1b]133;D;0\x07$ \x1b]133;B;5\x07".to_vec(),
     ));
+    let _ = brain.on(Event::CopyKept(1, true)); // asked as its command ended
     let _ = brain.on(typed(&format!("{line}\r")));
     if !line.is_empty() {
         let _ = brain.on(shown(&says(4, line)));
