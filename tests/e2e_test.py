@@ -86,16 +86,22 @@ class Terminal:
                 raise AssertionError(f"no {times}x {what}: {self.events()}\n" + "\n".join(self.lines()))
             self.read(0.02)
 
+    def last_copy(self):
+        """What was said last of a copy, but for one that is only to be made once the machine has rested."""
+        said = [e for e in self.events() if "copy" in e]
+        later = {e["copy"] for e in said if e["what"] == "rest"} - {e["copy"] for e in said if e["what"] not in ("copy", "rest")}
+        return [e for e in said if e["copy"] not in later][-1:]
+
     def ran_ahead(self, needs, wait=20):
         """Waits until the copy made last has run its command for so many seconds."""
         end = time.monotonic() + wait
         while time.monotonic() < end:
-            last = [e for e in self.events() if "copy" in e][-1:]
+            last = self.last_copy()
             if last and last[0]["what"] == "ahead":
                 until = time.monotonic() + needs
                 while time.monotonic() < until:
                     self.read(until - time.monotonic())
-                if [e for e in self.events() if "copy" in e][-1:] == last:
+                if self.last_copy() == last:
                     return
             self.read(0.02)
         raise AssertionError(f"no copy ran ahead: {self.events()}")
@@ -493,6 +499,18 @@ class Test(unittest.TestCase):
         self.terminal = t = Terminal(self.machine, self.state)
         t.until("133;B;", 30)
         self.leaves_nothing(t)
+
+    def test_l5_opened_again_while_a_copy_is_made(self):
+        # The machine is held still for it, a moment after it was seen to run.
+        t = self.open()
+        for number in range(12):
+            t.run("echo edit"); t.run("build"); before = t.count("copy"); t.type("echo edit\r")
+            end = time.monotonic() + 15
+            while t.count("copy") == before and time.monotonic() < end: t.read(0.005)
+            time.sleep(number * 0.012); os.kill(t.pid, signal.SIGKILL); os.waitpid(t.pid, 0)
+            secret = t.secret; self.terminal = t = Terminal(self.machine, self.state); t.secret = secret
+            t.until("133;B;", 30); t.read_quiet(1.5)
+            self.assertEqual(t.say("$secret"), secret)
 
     def test_8_a_write_at_the_very_moment_of_enter_is_never_lost(self):
         """Something in the background writes a stamp, to the screen and to a file, at about the time of Enter. A copy
