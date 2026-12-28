@@ -43,7 +43,7 @@ async fn has_room(client: &Client) -> Result<(), Failed> {
     let free: u64 = pool
         .volumes
         .iter()
-        .map(|volume| volume.size.get().saturating_sub(volume.handed.get()))
+        .map(|volume| volume.size.get().saturating_sub(volume.used.get()))
         .sum();
     if free < least {
         return Err(format!(
