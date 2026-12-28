@@ -4,13 +4,16 @@ import os, pathlib, pty, re, shutil, subprocess, tempfile, time
 
 HERE = pathlib.Path(__file__).parent
 bin_ = tempfile.mkdtemp()
-shutil.copy(os.environ["ALREADY"], bin_); shutil.copy(os.environ["AGENT"], bin_)
+shutil.copy(os.environ["ALREADY"], f"{bin_}/already-itself"); shutil.copy(os.environ["AGENT"], bin_)
+log = pathlib.Path(bin_, "log")
+wrapper = pathlib.Path(bin_, "already")  # the demo as it is, but with a log
+wrapper.write_text(f'#!/bin/sh\nexec {bin_}/already-itself "$@" --agent {bin_}/already-agent --log {log}\n'); wrapper.chmod(0o755)
 os.environ.setdefault("DISK", "none")
 from e2e_test import Terminal, vx
 
 class Tried(Terminal):
     def __init__(self):
-        fork, self.log = pty.fork, tempfile.mktemp()
+        fork, self.log = pty.fork, log
         self.pid, self.fd = fork()
         if not self.pid:
             os.environ.update(PATH=f"{bin_}:{os.environ['PATH']}", XDG_STATE_HOME=bin_, TERM="xterm-256color")
@@ -29,7 +32,8 @@ for step, said in (("restore", "orders"), ("migrate", "migrated"), ("report", "m
     t.type("\x1b[C"); t.read_quiet(0.2); t.type("\r"); enter = time.monotonic()
     t.until("133;C;"); t.until(said); waited = time.monotonic() - enter; t.until("133;B;"); t.until("\x07")
     print(f"   Enter to result: {waited * 1000:.0f} ms")
-    assert waited < 1
+    assert waited < 1 or print(*t.events(), sep="\n")
+print("log:", " ".join(f"{e['at_ms']}:{e['what']}{e.get('for', e.get('copy', ''))}" for e in t.events()))
 t.type("\x04")
 while t.read(60):
     pass

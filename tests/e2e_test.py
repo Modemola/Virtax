@@ -282,7 +282,11 @@ class Test(unittest.TestCase):
     def test_4_a_guess_that_reaches_out_is_not_used(self):
         t = self.open(build="build() { sleep 0.4; python3 -c \"import socket; socket.create_connection(('1.1.1.1',443),1)\" 2>/dev/null"
                             " && r=reached || r=cut-off; n=$((n+1)); echo built $n $r; }")
-        t.happens("discard", 1)  # as its command ends: nothing is to be shown that a missing network made
+        # As its command ends: nothing is to be shown that a missing network made. It ran here before, so a last packet of
+        # that may come and undo a guess first: another is made.
+        end = time.monotonic() + 20
+        while "Outside" not in [e.get("why") for e in t.events()]:
+            self.assertLess(time.monotonic(), end, t.events()); t.read(0.02)
         t.type("build\r")
         t.until("built 2 reached")
         self.assertEqual(t.count("switch"), 0, t.events())

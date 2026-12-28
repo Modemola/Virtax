@@ -1,0 +1,30 @@
+name: spike-enter
+on:
+  push:
+    paths: [.github/workflows/spike-enter.yml]
+permissions:
+  contents: read
+jobs:
+  many:
+    strategy:
+      fail-fast: false
+      matrix: { n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env: { VIRTAX_VERSION: "0.1.22" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with: { path: "~/.cargo/registry\ntarget", key: "whole-${{ hashFiles('Cargo.lock') }}" }
+      - name: Build and install virtax side by side
+        run: |
+          (cargo build --release -p already && cargo build --release --target x86_64-unknown-linux-musl -p already-agent) > build.txt 2>&1 & build=$!
+          tests/cluster.sh
+          wait $build || { cat build.txt; exit 1; }
+          pip install -q --break-system-packages pyte
+      - run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          VIRTAX_API_KEY=$(cat .virtax-state/api-key); echo "::add-mask::$VIRTAX_API_KEY"; export VIRTAX_API_KEY
+          export VIRTAX_API=$(cat .virtax-state/at)
+          export ALREADY=$PWD/target/release/already AGENT=$PWD/target/x86_64-unknown-linux-musl/release/already-agent
+          for n in 1 2 3 4; do echo "TRY $n"; python3 tests/try_test.py 2>&1 || bad=1; done; exit ${bad:-0}
