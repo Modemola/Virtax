@@ -244,7 +244,9 @@ class Test(unittest.TestCase):
         self.assertEqual(t.count("switch"), 1, t.events())
         # What was learned is there for the next session, and for nobody else.
         kept = f"{self.state}/already/{self.machine}.history"
-        self.assertIn("ahead", open(kept).read())
+        end = time.monotonic() + 5  # it is written while the person goes on
+        while "ahead" not in open(kept).read():
+            self.assertLess(time.monotonic(), end, open(kept).read()); t.read(0.1)
         self.assertEqual(os.stat(kept).st_mode & 0o777, 0o600)
 
     def test_a3_its_name_on_the_network_goes_along(self):

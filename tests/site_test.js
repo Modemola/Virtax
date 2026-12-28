@@ -38,12 +38,18 @@ const server = http.createServer((ask, give) => {
 
   // On a phone the maps, what the command did and the buttons are on one screen, at every step, and nothing jumps.
   const fits = async (width, height) => {
-    const page = await open({ viewport: { width, height }, isMobile: true, hasTouch: true, reducedMotion: "reduce" }), tall = new Set();
+    const page = await open({ viewport: { width, height }, isMobile: true, hasTouch: true, reducedMotion: "reduce" }), tall = new Set(); let least = Infinity;
     for (const id of ["yes", "next", "no", "next", "yes", "next", "yes", "next", "yes"]) {
       await page.waitForSelector(id === "next" ? "#next:not([hidden])" : "#yes:not(:disabled)");
       const [end, high] = await page.evaluate(() => [document.querySelector(".act").getBoundingClientRect().bottom + scrollY, document.querySelector("#stage").offsetHeight]);
+      least = Math.min(least, await page.evaluate(() => {
+        const says = document.querySelector(".says"), inside = document.createRange();
+        return Math.floor(Math.min(...[...says.querySelectorAll("p:not(.path)")].filter(it => it.offsetWidth).map(it => { inside.selectNodeContents(it); return says.clientWidth - inside.getBoundingClientRect().width; })));
+      }));
       assert(end <= height, `on ${width}x${height} the buttons end at ${end}`); tall.add(high); await page.evaluate(id => document.getElementById(id).click(), id);
     }
+    // Another phone draws the same letters a little wider: a line that only just fits here takes two there.
+    if (width >= 360) assert(least >= 8, `on ${width}x${height} a line has ${least} px to spare`);
     if (width >= 360) assert.equal(tall.size, 1, `on ${width}x${height} the page jumps: ${[...tall]}`);
     await close(page);
   };

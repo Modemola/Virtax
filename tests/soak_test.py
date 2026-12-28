@@ -13,7 +13,7 @@ from e2e_test import Terminal, vx
 MINUTES = float(os.environ.get("MINUTES", 3))
 SEED = int(os.environ.get("SEED", time.time() % 100000))
 # `a` and `c` take long enough to be worth running ahead.
-WORK = ("cd /root; n=0; did() { n=$((n+1)); echo $1 $n >> /root/ledger; printf '\\ndid %s %s.\\n' $1 $n; }; "
+WORK = ("cd /root; touch ledger; n=0; did() { n=$((n+1)); echo $1 $n >> /root/ledger; printf '\\ndid %s %s.\\n' $1 $n; }; "
         "a() { sleep 0.9; did a; }; b() { did b; }; c() { sleep 0.6; did c; }")
 WATCH = ("for p in /proc/[0-9]*; do read c < $p/comm; [ \"$c\" = agent ] && grep VmRSS $p/status && ls $p/fd | wc -l; done 2>/dev/null; echo; cat /root/ledger")
 
@@ -93,7 +93,11 @@ class Test(unittest.TestCase):
             think(2); t.type("b\r"); gives("b"); prompt()
         def arrow():
             nonlocal cycle
-            think(4); t.type("\x1b[C"); t.read_quiet(0.4); t.type("\r"); prompt(); t.read_quiet(0.2)
+            think(4); t.type("\x1b[C"); t.read_quiet(0.4); t.seen, until = len(t.wrote), time.monotonic() + 40; t.type("\r")
+            while b"133;B;" not in t.wrote[t.seen:]:
+                self.assertLess(time.monotonic(), until, "no prompt"); t.read_quiet(0.3)
+                if t.wrote.endswith(b"> "): t.type("two'\r")  # what was guessed is the first half of open_line
+            prompt(); t.read_quiet(0.2)
             n = int(t.say("$n")); self.assertIn(n, (len(given), len(given) + 1))
             if n > len(given):
                 line = vx("machine", "exec", self.now(), "--", "tail", "-1", "/root/ledger").strip()
@@ -101,7 +105,7 @@ class Test(unittest.TestCase):
         def again():
             if last: think(1); t.run("true"); t.type("\x1b[A\x1b[A"); t.read_quiet(0.3); t.type("\x15"); t.read_quiet(0.2); t.type(last + "\r"); gives(last); prompt()
         def erased(): t.type(rnd.choice(["a b c", "echo \u00e9\u4e2d", "'open", "/ro\t", "\x12a\x07"])); think(0.8); t.type("\x05\x15"); think(0.3)
-        def cancelled(): t.type("rm -rf nothing"); think(0.3); t.type("\x03"); prompt()
+        def cancelled(): t.type("rm -rf nothing"); think(0.3); t.seen = len(t.wrote); t.type("\x03"); prompt()  # a resize shows this prompt again: not that one
         def stopped(): t.type("sleep 40\r"); t.until("133;C;"); t.read_quiet(rnd.uniform(0.1, 1)); t.type("\x03"); prompt()
         def open_line(): t.type("echo 'one\r"); t.read_quiet(0.3); t.type("two'\r"); t.until("133;C;"); t.until("one\r\ntwo\r\n"); prompt()
         def paste(): t.type("\x1b[200~: one\n: two\x1b[201~"); t.read_quiet(0.3); t.type("\r"); t.until("133;C;"); prompt()
