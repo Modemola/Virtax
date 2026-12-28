@@ -87,7 +87,7 @@ def said(t, *captions):
 
 # --- The scenes: each a length in seconds, and what is seen at second t.
 
-def opening(length=17):
+def opening(length=16):
     red = "- removes 5138 files, 142.9 MB:"
     recorded = "".join(text for _, side, text in load("agent.json") if side == "person")
     assert "cd /shop && ./clean.sh" in recorded and red in recorded and "it ran and failed in a copy, 1.1 s" in recorded
@@ -96,15 +96,16 @@ def opening(length=17):
         mono, bold = font("mono", 38), font("monobold", 38)
         pen.text((240, 210), "● Agent:", font=bold, fill=WHITE); pen.text((445, 210), "Clean up old build files using clean.sh.", font=mono, fill=WHITE)
         pen.text((240, 290), "wants to run", font=bold, fill=WHITE); pen.text((550, 290), "cd /shop && ./clean.sh", font=mono, fill=COLOUR["brown"])
-        if t >= 7.5:
+        if t >= 5.5:
             pen.text((240, 400), "✗ it ran and failed in a copy, 1.1 s", font=mono, fill=RED)
             pen.text((240, 460), red, font=bold, fill=RED)
             pen.text((285, 515), "/shop/shop.db, /usr/local/lib/libpython3.12.so.1.0, ...", font=font("monobold", 34), fill=RED)
             pen.text((240, 610), "keep it? [y/n]", font=bold, fill=WHITE)
-        elif t >= 3.5:
+        elif t >= 2.8:
             pen.text((240, 400), "[y/n]", font=bold, fill=WHITE)
-        caption(pen, said(t, (0, "An AI agent wants to clean up some old build files on your server."), (3.5, "Do you say yes?"),
-                          (7.5, "It would have deleted the shop's database, Python,\nand most of the system."), (12.5, "We know, because it already ran. In a copy.")),
+        caption(pen, said(t, (0, "An AI agent wants to clean up some old build files on your server."), (2.8, "Do you say yes?"),
+                          (5.5, "It would have deleted the shop's database, Python,\nand most of the system."), (9, "We know, because it already ran. In a copy."),
+                          (11.7, "Say no: nothing happened to your machine.\nSay yes: the copy becomes your machine.")),
                 "A real model (Qwen3 8B) chose its own commands. We planted the trap; the person's answers are scripted.")
         return image
     return length, at
@@ -140,14 +141,14 @@ def how(length=17):
             window(pen, (x, 220, x + 520, 640), title, colour)
             for number, (row, fill) in enumerate(rows): pen.text((x + 36, 296 + number * 54), row, font=font("mono", 27), fill=fill)
         same = [(row, WHITE) for row in ("shell, variables", "running programs", "memory", "files")]
-        step = 0 if t < 3 else 1 if t < 7 else 2 if t < 11.5 else 3
+        step = 0 if t < 3.5 else 1 if t < 7 else 2 if t < 11.5 else 3
         machine(240, "your machine" if step < 3 else "before: stopped, and kept", BLUE if step < 3 else DIM, same if step < 3 else [(row, DIM) for row, _ in same])
         if step:
             machine(1160, "a copy" if step < 3 else "your machine", GREEN if step == 3 else WHITE,
                     same + ([("", WHITE), ("✓ the command ran here", GREEN)] if step > 1 else []))
             pen.line((790, 430, 1110, 430), fill=EDGE if step != 3 else GREEN, width=6); pen.polygon([(1110, 412), (1140, 430), (1110, 448)], fill=EDGE if step != 3 else GREEN)
             pen.text((960, 380), "copied" if step < 3 else "yes", font=font("SemiBold", 32), fill=WHITE, anchor="ma")
-        caption(pen, said(t, (0, "This is Already, built on virtax."), (3, "Virtax copies a whole running machine, memory and all,\nin about half a second."),
+        caption(pen, said(t, (0, "This is Already: an undo button you press\nbefore the command runs."), (3.5, "It is built on virtax, which copies a whole running machine,\nmemory and all, in about half a second."),
                           (7, "So a command can run there first."), (11.5, "You decide after. On a yes, the copy, with the work already done,\nbecomes your machine.")))
         return image
     return length, at
@@ -244,7 +245,7 @@ def end(length=9):
     def at(t):
         image, pen = canvas()
         pen.text((W / 2, 170), "Already", font=font("Bold", 130), fill=WHITE, anchor="ma")
-        pen.text((W / 2, 350), "See what a command does before it does it.", font=font("Medium", 48), fill=GREEN, anchor="ma")
+        pen.text((W / 2, 350), "An undo button you press before the command runs.", font=font("Medium", 48), fill=GREEN, anchor="ma")
         window(pen, (400, 490, 1520, 690))
         for number, (line, about) in enumerate((("already shop", "for you"), ("already ask shop", "for your AI agent (any that speaks MCP)"))):
             pen.text((450, 530 + number * 66), line, font=font("monobold", 32), fill=WHITE); pen.text((830, 532 + number * 66), about, font=font("Medium", 30), fill=DIM)

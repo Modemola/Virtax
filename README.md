@@ -1,7 +1,8 @@
 # Already
 
-**See what a command does before it does it.** Already runs it in a copy of your live
-[virtax](https://github.com/boxd-sh/virtax) machine first. If you like what happened, the copy becomes your machine.
+**An undo button you press before the command runs.** Already runs it in a copy of your live
+[virtax](https://github.com/boxd-sh/virtax) machine first, and shows you what it did there. Say yes, and the copy becomes your
+machine, some 15 ms later. Say no, and nothing happened.
 
 ### [▶ Try it in your browser](https://modemola.github.io/Virtax/site/): say yes or no to a recorded AI agent
 
@@ -9,6 +10,13 @@
 
 It works for [an AI agent's commands](#for-an-ai-agent-see-what-it-did-before-you-say-yes) and for
 [your own typing](#for-your-own-typing-done-before-you-press-enter).
+
+## How it works
+
+![Your running machine is copied and the command runs in the copy. On a yes your machine is held still and compared; if nothing changed, your terminal, name and network move to the copy.](docs/how.svg)
+
+A sandbox tells you what a command did somewhere else, and then you run it again for real. Here it runs once: the machine it ran
+in, with its shell, programs, memory and files, is the one you go on with.
 
 ## For an AI agent: see what it did before you say yes
 
@@ -119,6 +127,22 @@ shows them, with `-already-` in their names.
   joins the copy's own.
 - **Egress for each net**: a copy starts with none, and gets the original's with the switch, and its names on the network.
 - **Labels**, to find what a killed Already left behind, and where a session went on.
+
+## What we learned about virtax
+
+Making and throwing away a copy for nearly every command, thousands of times in our tests on 0.1.22, showed these. Each has its answer
+in the code.
+
+- **A copy need not wait for its point.** A point is ready once its memory is in the pool, seconds after much was written. On the same
+  worker a machine starts from it before that.
+- **Copies of copies run into a wall at 64.** Each capture adds a layer to the memory of the machine and of the copy. Virtax merges
+  them, but only those no other machine shares, and a chain of copies always shares them. After some 80 commands captures failed for
+  good. Only the worker's log said why; to a client the point just never got ready. Already counts, and lets the machine be the only
+  one for some seconds in time: 81 commands and 80 requests in a row now go through (`test_c6`, `test_9`).
+- **A full pool stops the machine, not the copy.** Copies that are kept hold on to some storage. When a pool of 20 GiB was full, the next
+  write in the live machine waited, for good. Already looks before each copy and stops making them in time.
+- **A capture holds the machine still for a moment**, and other calls to it are refused just then (`WrongPhase`). Whoever starts
+  while an earlier program's copy is still being made has to ask again.
 
 ## What it does not do
 
