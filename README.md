@@ -122,7 +122,8 @@ shows them, with `-already-` in their names.
   host, and how long you pause, and makes copies only when the whole chain should come sooner. If you never pause, it does
   nothing. If your machine is never at rest, it soon stops trying. It can still be wrong: single commands in the sessions
   above took up to 2.1 s longer than plainly.
-- From Enter to the result it is mostly 10 to 40 ms here, but not always: twice it was longer, 474 and 885 ms.
+- From Enter to the result it is mostly 10 to 40 ms here. While the copy for the next step is being made it is longer: 101 ms in
+  the middle of 60, and 0.6 s at most. A computer that is very busy can take longer still: 1.8 s at most in 54.
 - It guesses what followed the last command or two before, from what it saw and from the shell's own history. What it
   learned is kept in `~/.local/state/already`, for you alone to read; a command begun with a space is not kept.
 - **A command that needs the network runs when you press Enter**, not before. We tried to hold one at the network until then:
