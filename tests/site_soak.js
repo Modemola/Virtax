@@ -38,10 +38,11 @@ function count(flat) {
 
   await Promise.all(bots.map(async ([name, options, flat], number) => {
     let dice = first + number * 7919; const random = below => (dice = Math.imul(dice ^ dice >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, (dice >>> 8) % below), pick = all => all[random(all.length)];
-    const context = await browser.newContext({ ...options, permissions: ["clipboard-write"] }), page = await context.newPage(), done = {}, last = [];
+    const context = await browser.newContext({ ...options, permissions: ["clipboard-write"] }), page = await context.newPage(), done = {}, last = []; let leaving = false;
     const wrong = what => { if (problems.length < 20) problems.push(`${name}: ${what}\n    after: ${last.slice(-12).join(", ")}`); };
     page.on("pageerror", error => wrong(`error: ${error.stack}`)); page.on("console", said => { if (["error", "warning"].includes(said.type()) && !/GPU stall|GL Driver Message/.test(said.text())) wrong(`console: ${said.text()}`); });
-    page.on("requestfailed", ask => wrong(`not loaded: ${ask.url()}`)); page.on("response", got => { if (got.status() >= 400 && !got.url().endsWith("favicon.ico")) wrong(`${got.status()} for ${got.url()}`); });
+    page.on("requestfailed", ask => { if (ask.url().startsWith(at) && !leaving) wrong(`not loaded: ${ask.url()}`); }); page.on("response", got => { if (got.status() >= 400 && !got.url().endsWith("favicon.ico")) wrong(`${got.status()} for ${got.url()}`); });
+    await context.route(url => !url.href.startsWith(at), route => route.fulfill({ status: 204 }));  // a link that leads away leads nowhere
     await page.addInitScript(count, flat); await page.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { const it = get.call(this, kind, ...rest); if (it && kind === "webgl") window.card = it; return it; }; });
     await page.goto(at); const inside = await context.newCDPSession(page); await inside.send("Performance.enable");
     const sizes = [options.viewport, { width: options.viewport.height, height: options.viewport.width }, { width: options.viewport.width + 37, height: options.viewport.height - 41 }];
@@ -59,9 +60,10 @@ function count(flat) {
       link: () => page.evaluate(n => { const all = document.querySelectorAll('nav a[href^="#"]'); all[n % all.length].click(); }, random(9)),
       // The graphics card is taken away, as a phone does with a page in the background, and given back.
       card: async () => { if (flat || random(4)) return; await page.evaluate(ms => new Promise(back => { const it = window.taking ||= card.getExtension("WEBGL_lose_context"); if (card.isContextLost()) return back(); it.loseContext(); setTimeout(() => { it.restoreContext(); setTimeout(back, 60); }, ms); }), random(300)); },
+      away: async () => { if (random(5)) return; leaving = true; await page.goto(`${at}fonts/README.md`); await sleep(random(300)); await page.goBack({ waitUntil: "load" }); leaving = false; },
       wait: () => sleep(random(1500)),
     };
-    const often = ["button", "button", "button", "story", "story", "story", "key", "key", "pointer", "scroll", "resize", "motion", "scheme", "link", "card", "wait"];
+    const often = ["button", "button", "button", "story", "story", "story", "key", "key", "pointer", "scroll", "resize", "motion", "scheme", "link", "card", "away", "wait"];
 
     // Left alone, the page comes to rest: something can be pressed, nothing is drawn, no timer runs on.
     const rests = async () => {

@@ -35,6 +35,11 @@ fn say(line: &str) {
     let _ = writeln!(out, "{line}").and_then(|()| out.flush());
 }
 
+/// In one line: a file may have a line's end in its name.
+fn plain(why: &str) -> String {
+    why.replace(char::is_control, "?")
+}
+
 fn main() -> io::Result<()> {
     // Before anything else is open.
     processes::guard()?;
@@ -89,6 +94,8 @@ fn main() -> io::Result<()> {
             match (words.next(), words.next()) {
                 (Some("mark"), Some(id)) => {
                     (frozen, condemned) = (None, false);
+                    // It was for the command that ran last, and takes room.
+                    look = None;
                     watch.mark(id)?;
                     said = false;
                     say(&format!("marked {id}"));
@@ -96,7 +103,9 @@ fn main() -> io::Result<()> {
                 (Some("hold"), Some(id)) => {
                     held_for = id.to_owned();
                     let held = watch.freeze();
-                    let why = watch.change(id, true).unwrap_or_else(|| "same".to_owned());
+                    let moving = || held.moving.map(|pid| format!("process {pid} does not stand still"));
+                    let why = watch.change(id, true).or_else(moving);
+                    let why = why.map_or_else(|| "same".to_owned(), |it| plain(&it));
                     (frozen, condemned) = (Some((held, Instant::now())), false);
                     say(&format!("held {id} {why}"));
                 }
@@ -106,7 +115,10 @@ fn main() -> io::Result<()> {
                 }
                 (Some("condemn"), Some(id)) => {
                     let late = |(_, since): &(_, Instant)| since.elapsed() > FROZEN_MOST;
-                    condemned = held_for == id && frozen.as_ref().is_some_and(|it| !late(it));
+                    // Compared once more: a write may have been on its way to the disk, or a program just been started.
+                    condemned = held_for == id
+                        && frozen.as_ref().is_some_and(|it| !late(it))
+                        && watch.change(id, true).is_none();
                     say(&format!("condemned {id} {}", if condemned { "yes" } else { "no" }));
                 }
                 (Some("outside"), Some(id)) => {
@@ -127,8 +139,9 @@ fn main() -> io::Result<()> {
                     let mark = watch.id().to_owned();
                     // Learns what Virtax did, too; a change found is kept, and told below.
                     let _ = watch.change(&mark, false);
-                    match look.take() {
-                        Some(was) => say(&format!("files {id} {}", now.since(&was, watch.files()))),
+                    // It is kept, for what still runs may do more.
+                    match &look {
+                        Some(was) => say(&format!("files {id} {}", now.since(was, watch.files()))),
                         None => say(&format!("files {id}")),
                     }
                 }
@@ -138,12 +151,16 @@ fn main() -> io::Result<()> {
         if !condemned && frozen.as_ref().is_some_and(|(_, since)| since.elapsed() > FROZEN_MOST) {
             frozen = None;
         }
+        if said && frozen.is_none() && looked.elapsed() >= LOOK_EVERY {
+            looked = Instant::now();
+            watch.keep_up();
+        }
         if !said && frozen.is_none() && (wait[1].revents != 0 || looked.elapsed() >= LOOK_EVERY) {
             looked = Instant::now();
             let id = watch.id().to_owned();
             if let Some(why) = watch.change(&id, false) {
                 said = true;
-                say(&format!("changed {id} {why}"));
+                say(&format!("changed {id} {}", plain(&why)));
             }
         }
     }

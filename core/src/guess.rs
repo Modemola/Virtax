@@ -57,6 +57,8 @@ impl History {
     const TRIED_AGAIN: usize = 50;
     /// How many of the last times count for how often a guess is right.
     const TIMES: usize = 4;
+    /// How far back is looked for commands that ran both ways: this is asked at every prompt.
+    const RECENT: usize = 200;
 
     /// A line was given.
     pub fn add(&mut self, line: &str, pause: Option<u64>) {
@@ -198,7 +200,13 @@ impl History {
         for step in 0..steps {
             let (given, right) = self.follows(&path)?;
             odds *= right;
-            if odds < 0.5 || !fit(&given.line) || waits(&given.line) || self.reaching.contains_key(&given.line) {
+            // One to be forgotten is not even shown.
+            if odds < 0.5
+                || given.secret
+                || !fit(&given.line)
+                || waits(&given.line)
+                || self.reaching.contains_key(&given.line)
+            {
                 return None;
             }
             let first = *first.get_or_insert(given.line.as_str());
@@ -262,7 +270,7 @@ impl History {
     fn slower(&self) -> f64 {
         let mut seen: Vec<&str> = Vec::new();
         let mut all = Vec::new();
-        for given in self.lines.iter().rev() {
+        for given in self.lines.iter().rev().take(Self::RECENT) {
             if all.len() == Self::TIMES {
                 break;
             }

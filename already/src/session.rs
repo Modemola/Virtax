@@ -58,6 +58,7 @@ fn keep(path: &PathBuf, learned: &str) -> std::io::Result<()> {
         .mode(0o600)
         .open(&new)?;
     file.write_all(learned.as_bytes())?;
+    file.sync_all()?;
     fs::rename(new, path)
 }
 
@@ -92,6 +93,8 @@ struct Session {
     made: mpsc::Sender<(CopyId, Result<World, Failed>)>,
     timers: mpsc::Sender<Timer>,
     clearing: JoinSet<()>,
+    /// The machine was told to hold still, and not yet to go on.
+    held: bool,
     log: Option<fs::File>,
     start: Instant,
     entered: Instant,
@@ -144,6 +147,7 @@ impl Session {
             made,
             timers,
             clearing: JoinSet::new(),
+            held: false,
             log: options.log.map(fs::File::create).transpose()?,
             start: Instant::now(),
             entered: Instant::now(),
@@ -179,6 +183,12 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
     let raw = terminal::Raw::new()?;
     let mut keys = terminal::keys();
     let mut resized = signal(SignalKind::window_change())?;
+    // It may have changed while the session was opened, when nobody listened.
+    let new = terminal::size();
+    if new != size {
+        size = new;
+        session.now.shell(Typed::Resize(size)).await?;
+    }
     let mut hung_up = signal(SignalKind::hangup())?;
     let mut ended = signal(SignalKind::terminate())?;
     let steps = std::env::var("ALREADY_STEPS").ok().and_then(|steps| steps.parse().ok());
@@ -193,7 +203,7 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
             .act(Action::After(REPLAY.as_millis() as u64, Timer::Replayed))
             .await?;
     }
-    let why = loop {
+    let why = 'all: loop {
         let event = tokio::select! {
             typed = keys.recv() => match typed {
                 // The terminal's answers to questions in what is shown again were given long ago.
@@ -214,7 +224,9 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
                 let new = terminal::size();
                 if new == size { None } else {
                     size = new;
-                    session.now.shell(Typed::Resize(size)).await;
+                    if let Err(error) = session.now.shell(Typed::Resize(size)).await {
+                        break error.to_string();
+                    }
                     Some(Event::Resized)
                 }
             }
@@ -224,7 +236,10 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
         let Some(event) = event else { continue };
         brain.at(session.start.elapsed().as_millis() as u64);
         for action in brain.on(event) {
-            session.act(action).await?;
+            // Even then, all that was made is cleared away below.
+            if let Err(error) = session.act(action).await {
+                break 'all error.to_string();
+            }
         }
         if let Some(said) = brain.learned() {
             // Without it the next session only knows less.
@@ -232,7 +247,7 @@ pub async fn run(client: &Client, options: Options) -> Result<String, Failed> {
         }
     };
     drop(raw);
-    session.finish(&mut makes).await;
+    session.finish(&mut makes, &mut hears).await;
     if !why.is_empty() {
         eprintln!("\r\nalready: {why}");
     }
@@ -418,13 +433,19 @@ impl Session {
 
     fn clear(&mut self, copy: World) {
         let client = self.client.clone();
+        self.swept();
         self.clearing
             .spawn(async move { remove(&client, &copy.machine.id, copy.point.as_ref()).await });
     }
 
+    /// Forgets what was cleared away: a session may last for days.
+    fn swept(&mut self) {
+        while self.clearing.try_join_next().is_some() {}
+    }
+
     async fn act(&mut self, action: Action) -> Result<(), Failed> {
         match action {
-            Action::Type(bytes) => self.now.shell(Typed::Chunk(bytes)).await,
+            Action::Type(bytes) => self.now.shell(Typed::Chunk(bytes)).await?,
             Action::Show(bytes) => {
                 let mut out = std::io::stdout().lock();
                 out.write_all(&bytes)?;
@@ -455,7 +476,8 @@ impl Session {
                     self.note("ahead", &format!(",\"copy\":{id}"));
                 }
                 if let Some(copy) = self.copies.get(&id) {
-                    copy.shell(Typed::Chunk(bytes)).await;
+                    // Should it not get there, the copy says nothing, and that is seen.
+                    let _ = copy.shell(Typed::Chunk(bytes)).await;
                 }
             }
             Action::Discard(id, why) => {
@@ -469,6 +491,7 @@ impl Session {
             }
             Action::Hold(id) => {
                 self.note("hold", &format!(",\"for\":{id}"));
+                self.held = true;
                 self.now.agent(format!("hold {id}")).await;
             }
             Action::Condemn(id) => {
@@ -479,11 +502,8 @@ impl Session {
             Action::Prepare(id, command) => {
                 if let Some(world) = self.world(id) {
                     // Should it not get there, no answer comes, and that is seen.
-                    if world
-                        .write(&self.client, "/.already/command", command.into_bytes())
-                        .await
-                        .is_ok()
-                    {
+                    let write = world.write(&self.client, "/.already/command", command.into_bytes());
+                    if matches!(tokio::time::timeout(Duration::from_secs(4), write).await, Ok(Ok(()))) {
                         world.agent(format!("look {id}")).await;
                     }
                 }
@@ -494,7 +514,10 @@ impl Session {
                 }
             }
             Action::Count => self.now.agent(format!("pages {}", self.now.id)).await,
-            Action::Release => self.now.agent("release".to_owned()).await,
+            Action::Release => {
+                self.held = false;
+                self.now.agent("release".to_owned()).await;
+            }
             Action::AskCopy(id) => {
                 self.note("ask", &format!(",\"for\":{id}"));
                 if let Some(copy) = self.copies.get(&id) {
@@ -515,6 +538,8 @@ impl Session {
 
     async fn adopt(&mut self, id: CopyId) -> Result<(), Failed> {
         let copy = self.copies.remove(&id).ok_or("the copy is gone")?;
+        // It is this one's, which is not.
+        self.held = false;
         self.of.remove(&id);
         reach("condemned");
         // From here on the session is there, whatever happens to this program. Should it not be written, the cluster is
@@ -543,6 +568,7 @@ impl Session {
         self.now.machine = client_machine(&self.now, &old);
         let (now, began) = (self.now.machine.clone(), self.began.clone());
         let client = self.client.clone();
+        self.swept();
         self.clearing.spawn(async move {
             if let Err(error) = open.await {
                 eprintln!("\r\nalready: the machine cannot reach the network yet: {error}\r");
@@ -560,7 +586,23 @@ impl Session {
         Ok(())
     }
 
-    async fn finish(&mut self, makes: &mut mpsc::Receiver<(CopyId, Result<World, Failed>)>) {
+    async fn finish(
+        &mut self,
+        makes: &mut mpsc::Receiver<(CopyId, Result<World, Failed>)>,
+        hears: &mut mpsc::Receiver<Heard>,
+    ) {
+        // Nothing listens any more: whoever still says something is not to wait for that.
+        if self.held {
+            // Ended in the middle of a switch: the machine is the person's still, and is to go on.
+            self.now.agent("release".to_owned()).await;
+            let end = tokio::time::Instant::now() + Duration::from_secs(2);
+            while let Ok(Some(heard)) = tokio::time::timeout_at(end, hears.recv()).await {
+                if matches!(&heard, Heard::Agent(id, line) if *id == self.now.id && line == "released") {
+                    break;
+                }
+            }
+        }
+        hears.close();
         for (_, copy) in std::mem::take(&mut self.copies) {
             self.clear(copy);
         }

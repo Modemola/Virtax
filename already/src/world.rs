@@ -4,6 +4,7 @@ use std::error::Error;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
+use tokio::sync::mpsc::error::SendTimeoutError;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
 use virtax::{
@@ -26,6 +27,11 @@ pub fn reach(step: &str) {
 }
 
 pub type Failed = Box<dyn Error + Send + Sync>;
+
+/// How long a full way to a machine is waited for.
+const STUCK: Duration = Duration::from_secs(20);
+/// How long a copy may take to be made.
+const MAKING: Duration = Duration::from_secs(60);
 
 /// The label of every machine made here.
 const LABEL: &str = "already";
@@ -230,16 +236,46 @@ impl World {
             .map(|_| ())
     }
 
-    pub async fn shell(&self, typed: Typed) {
-        let _ = self.shell.send(typed).await;
+    /// Fails when nothing it is given gets there any more: the person must be able to leave then.
+    pub async fn shell(&self, typed: Typed) -> Result<(), Failed> {
+        match self.shell.send_timeout(typed, STUCK).await {
+            // One that has ended says so itself.
+            Ok(()) | Err(SendTimeoutError::Closed(_)) => Ok(()),
+            Err(SendTimeoutError::Timeout(_)) => Err("the machine takes no more keys".into()),
+        }
     }
 
+    /// Should an order not get there, no answer comes, and that is seen.
     pub async fn agent(&self, order: String) {
-        let _ = self.agent.send(Typed::Chunk((order + "\n").into_bytes())).await;
+        let order = Typed::Chunk((order + "\n").into_bytes());
+        let _ = self.agent.send_timeout(order, STUCK).await;
     }
 
     /// A copy of this machine as it is now, that nothing can leave.
     pub fn copy(
+        &self,
+        client: &Client,
+        id: WorldId,
+        name: String,
+        began: String,
+        heard: &mpsc::Sender<Heard>,
+    ) -> impl Future<Output = Result<Self, Failed>> + Send + 'static {
+        let (all, whole, session) = (client.clone(), name.clone(), began.clone());
+        let made = self.make(client, id, name, began, heard);
+        async move {
+            let made = match tokio::time::timeout(MAKING, made).await {
+                Ok(made) => made,
+                Err(_) => Err("making the copy took too long".into()),
+            };
+            if made.is_err() {
+                // What there is of it by now, also what the cluster made without its answer getting here.
+                clear(&all, &session, &whole).await;
+            }
+            made
+        }
+    }
+
+    fn make(
         &self,
         client: &Client,
         id: WorldId,
@@ -255,7 +291,7 @@ impl World {
             let taken = client.machine(&source.id).capture().name(&name).await?;
             let point = taken.id.clone();
             reach("point");
-            let made = async {
+            let machine = {
                 // Not until the point is ready: that is once its memory is saved to the pool, for other workers, which
                 // takes seconds after much was written. On this worker a machine starts from it before that, and
                 // only the disk is waited for.
@@ -273,22 +309,9 @@ impl World {
                     create = create.net(Net::new(net.name.clone(), net.network.clone()).egress(Egress::Nothing));
                 }
                 match create.wait().await {
-                    Ok(Arrival::Arrived(machine)) => Ok(machine),
-                    Ok(other) => {
-                        remove(&client, &other.machine().id, None).await;
-                        Err(Failed::from(format!("the copy did not start: {other:?}")))
-                    }
-                    Err(error) => {
-                        let _ = client.disk(&disk.id).remove().await;
-                        Err(error.into())
-                    }
-                }
-            };
-            let machine = match made.await {
-                Ok(machine) => machine,
-                Err(error) => {
-                    let _ = client.point(&point).remove().await;
-                    return Err(error);
+                    Ok(Arrival::Arrived(machine)) => machine,
+                    Ok(other) => return Err(format!("the copy did not start: {other:?}").into()),
+                    Err(error) => return Err(error.into()),
                 }
             };
             reach("made");
@@ -296,10 +319,7 @@ impl World {
             loop {
                 match Self::join(&client, id, machine.clone(), Some(point.clone()), &heard).await {
                     Ok(world) => return Ok(world),
-                    Err(error) if tries == 100 => {
-                        remove(&client, &machine.id, Some(&point)).await;
-                        return Err(error.into());
-                    }
+                    Err(error) if tries == 100 => return Err(error.into()),
                     Err(_) => tries += 1,
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -376,12 +396,21 @@ pub async fn left(client: &Client, began: &str, now: &Machine, ours: &str) -> Re
         client.disks().list().unused().into_future(),
     )?;
     let mut left = Left::default();
+    let mut moved_on = Vec::new();
     for machine in machines {
         if machine.id != now.id && made_here(&machine, began) && !machine.name.starts_with(ours) {
-            left.machines.push(machine.id);
+            // One a session went on in after this one: another program was at work until a moment ago.
+            if machine.made > now.made && machine.labels.get(LABEL).is_some_and(|label| label != COPY) {
+                moved_on.push(machine.name);
+            } else {
+                left.machines.push(machine.id);
+            }
         }
     }
-    for point in points.into_iter().filter(|it| theirs(&it.name)) {
+    for point in points
+        .into_iter()
+        .filter(|it| theirs(&it.name) && !moved_on.contains(&it.name))
+    {
         if point.name == now.name {
             left.own = Some(point.id);
         } else {
@@ -449,11 +478,36 @@ pub async fn runs_again(client: &Client, machine: Machine) -> Result<Machine, Fa
     .into())
 }
 
+/// Removes all there is of a copy by its name.
+async fn clear(client: &Client, began: &str, name: &str) {
+    if let Ok(machines) = client.machines().list().label(SESSION, began).await {
+        for machine in machines.iter().filter(|it| it.name == name) {
+            remove(client, &machine.id, None).await;
+        }
+    }
+    if let Ok(points) = client.points().list().await {
+        for point in points.iter().filter(|it| it.name == name) {
+            let _ = client.point(&point.id).remove().await;
+        }
+    }
+    if let Ok(disks) = client.disks().list().unused().await {
+        for disk in disks.iter().filter(|it| it.name == name) {
+            let _ = client.disk(&disk.id).remove().await;
+        }
+    }
+}
+
 /// Ends a machine and removes it with its boot disk, and the point it came from.
 pub async fn remove(client: &Client, machine: &MachineId, point: Option<&PointId>) {
     let handle = client.machine(machine);
-    let _ = handle.stop().force().wait().await;
-    let _ = handle.remove().disks(RemoveDisks::Boot).await;
+    // Only one that is stopped can be removed, and either may fail for a moment.
+    for wait in [0, 1, 3] {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        let _ = handle.stop().force().wait().await;
+        if let Ok(_) | Err(virtax::Error::Missing(_)) = handle.remove().disks(RemoveDisks::Boot).await {
+            break;
+        }
+    }
     if let Some(point) = point {
         let _ = client.point(point).remove().await;
     }

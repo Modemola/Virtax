@@ -49,10 +49,15 @@ fn agreed(asker: &mut Asker, copy: CopyId) -> Vec<Action> {
     asker.on(Event::Condemned(copy, true))
 }
 
+/// A copy, and not for longer than it may take.
+fn forks(copy: CopyId, of: CopyId, timer: u64) -> [Action; 2] {
+    [Action::Fork { copy, of }, Action::After(MAKING, Timer::Enter(timer))]
+}
+
 #[test]
 fn a_yes_moves_into_the_copy_that_was_seen() {
     let mut asker = at_prompt(false);
-    assert_eq!(asker.ask(request(1)), [Action::Fork { copy: 1, of: 0 }]);
+    assert_eq!(asker.ask(request(1)), forks(1, 0, asker.timers));
     assert!(asker.answer(Answer::Yes).is_empty(), "nothing was seen yet");
     let _ = tried(&mut asker, 1, SOME, true);
     assert_eq!(asker.asked(), Some(1));
@@ -77,7 +82,7 @@ fn a_yes_moves_into_the_copy_that_was_seen() {
         }))
     ));
     // The next is tried in a copy of where the session is now.
-    assert_eq!(asker.ask(request(2)), [Action::Fork { copy: 2, of: 1 }]);
+    assert_eq!(asker.ask(request(2)), forks(2, 1, asker.timers));
 }
 
 #[test]
@@ -87,10 +92,8 @@ fn a_no_leaves_nothing_and_the_agent_hears_what_it_would_have_done() {
     let _ = asker.ask(request(2));
     let _ = tried(&mut asker, 1, SOME, true);
     let done = asker.answer(Answer::No("not the database".into()));
-    assert_eq!(
-        done,
-        [Action::Discard(1, Why::OtherCommand), Action::Fork { copy: 2, of: 0 }]
-    );
+    assert_eq!(done[0], Action::Discard(1, Why::OtherCommand));
+    assert_eq!(done[1..], forks(2, 0, asker.timers));
     let over = asker
         .say()
         .into_iter()
@@ -182,10 +185,8 @@ fn a_busy_shell_is_waited_for_and_silence_does_not_block() {
     let mut asker = Asker::new(false);
     assert!(asker.ask(request(1)).is_empty());
     assert_eq!(asker.say(), [Say::Busy]);
-    assert_eq!(
-        asker.on(Event::Shown(b"\x1b]133;B;1\x07".to_vec())),
-        [Action::Fork { copy: 1, of: 0 }]
-    );
+    let forked = asker.on(Event::Shown(b"\x1b]133;B;1\x07".to_vec()));
+    assert_eq!(forked, forks(1, 0, asker.timers));
     let _ = asker.on(Event::CopyReady(1));
     let silent = asker.on(Event::Timer(Timer::Enter(asker.timers)));
     assert_eq!(silent, [Action::Discard(1, Why::Failed)]);
@@ -201,9 +202,100 @@ fn what_is_shown_is_what_it_is() {
         clean(b"\x1b[1;31mred\x1b[0m\r\n10%\r100%\r\n\x1b]0;title\x07ok\x08\x1b[2K"),
         "red\n100%\nok"
     );
-    assert_eq!(clean("rm \u{202e}txt.a\u{202c}".as_bytes()), "rm txt.a");
+    assert_eq!(
+        clean("rm \u{202e}txt.a\u{202c}\u{2060}\u{ad}\u{feff}".as_bytes()),
+        "rm txt.a"
+    );
+    // Of a command nothing is left out: what does not show is written out.
+    for hides in [
+        "rm -rf /shop #\recho hello",
+        "echo hello \x1b]; rm -rf /shop; : \x07",
+        "echo hello #\x1b]\nrm -rf /shop",
+        "echo \x08\x08\x1b[;rm -rf /shop",
+    ] {
+        let shown = written(hides);
+        assert!(shown.contains("rm -rf /shop") && shown.contains("echo"), "{shown:?}");
+        assert!(!shown.contains(['\r', '\x1b', '\x07', '\x08']), "{shown:?}");
+    }
+    assert_eq!(written("a\\b 'é中' \"$x\"\n\tc"), "a\\b 'é中' \"$x\"\n\tc");
+    for odd in "\u{200b}\u{2060}\u{ad}\u{feff}\u{202e}\u{a0}\u{3164}\u{2800}\u{e0041}\u{85}\u{2028}".chars() {
+        assert_eq!(written(&odd.to_string()), format!("\\u{{{:x}}}", u32::from(odd)));
+    }
     let long = cut(&"é".repeat(40_000));
     assert!(long.len() < SAID_MOST + 20 && long.contains("[...]"));
+}
+
+#[test]
+fn what_runs_on_in_the_copy_is_looked_at_again_after_a_yes() {
+    const RUNS: &str = "0 0 0 1 1 0\t+ 0 7 /log\t> 0 0 sleep";
+    let mut asker = at_prompt(false);
+    let _ = asker.ask(request(1));
+    let _ = tried(&mut asker, 1, RUNS, true);
+    // Meanwhile it removed something, which the person has not seen.
+    assert!(asker.answer(Answer::Yes).contains(&Action::Seen(1)));
+    let _ = asker.say();
+    let more = asker.on(Event::Files(1, format!("1 500{}\t- 500 0 /shop/shop.db", &RUNS[3..])));
+    assert!(!more.iter().any(|a| matches!(a, Action::Hold(_))), "{more:?}");
+    let said = asker.say();
+    assert!(
+        matches!(&said[..], [Say::Meanwhile, Say::Tried(did, None)] if did.files.gone == 1),
+        "{said:?}"
+    );
+    // Now they have, and that it wrote more to its log is nothing new.
+    assert!(asker.answer(Answer::Yes).contains(&Action::Seen(1)));
+    let same = asker.on(Event::Files(
+        1,
+        "1 500 0 1 1 0\t+ 0 99 /log\t> 0 0 sleep\t- 500 0 /shop/shop.db".into(),
+    ));
+    assert!(same.contains(&Action::Hold(1)), "{same:?}");
+    assert!(agreed(&mut asker, 1).contains(&Action::Adopt(1)));
+}
+
+#[test]
+fn a_copy_that_never_rests_is_not_taken_for_what_was_seen() {
+    let mut asker = at_prompt(false);
+    let _ = asker.ask(request(1));
+    let _ = tried(&mut asker, 1, "0 0 0 0 1 0\t> 0 0 sh", true);
+    for n in 1.. {
+        assert!(asker.answer(Answer::Yes).contains(&Action::Seen(1)));
+        let _ = asker.say();
+        let _ = asker.on(Event::Files(1, format!("0 0 0 {n} 1 0\t+ 0 7 /{n}\t> 0 0 sh")));
+        if let Some(Say::Tried(_, Some(why))) = asker.say().last() {
+            assert_eq!((*why, n), (Unsure::Restless, 3));
+            break;
+        }
+    }
+    // No answer is no yes either.
+    let mut asker = at_prompt(false);
+    let _ = asker.ask(request(1));
+    let _ = tried(&mut asker, 1, "0 0 0 0 1 0\t> 0 0 sh", true);
+    let _ = asker.answer(Answer::Yes);
+    let _ = asker.on(Event::Timer(Timer::Enter(asker.timers)));
+    assert!(matches!(asker.say().last(), Some(Say::Tried(_, Some(Unsure::Failed)))));
+}
+
+#[test]
+fn a_copy_that_is_never_made_is_not_waited_for_forever() {
+    let mut asker = at_prompt(false);
+    let made = asker.ask(request(1));
+    let Some(Action::After(waits, timer)) = made.last() else {
+        panic!("{made:?}");
+    };
+    assert!((20_000..120_000).contains(waits));
+    let _ = asker.on(Event::Timer(*timer));
+    assert!(matches!(asker.say().last(), Some(Say::Tried(_, Some(Unsure::Failed)))));
+    assert_eq!(asker.asked(), Some(1));
+}
+
+#[test]
+fn a_line_that_was_typed_and_not_run_does_not_stay_there() {
+    let mut asker = at_prompt(false);
+    let _ = asker.ask(request(1));
+    let _ = asker.on(Event::CopyFailed(1));
+    let _ = asker.answer(Answer::Yes);
+    let _ = asker.on(Event::Looked(0));
+    let lost = asker.on(Event::Timer(Timer::Enter(asker.timers)));
+    assert!(lost.contains(&Action::Type(CLEAR.to_vec())), "{lost:?}");
 }
 
 /// Random orders of events and answers: a copy is taken over only after a yes given when that very copy was shown, and
@@ -323,6 +415,7 @@ fn no_order_of_events_breaks_the_promise() {
                         refused += u64::from(matches!(reply.outcome, Outcome::Refused(_)));
                         replies.push(reply.number);
                     }
+                    Say::Meanwhile => shown = None,
                     Say::Busy | Say::Running => {}
                 }
             }

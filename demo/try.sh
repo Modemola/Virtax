@@ -7,11 +7,16 @@ for needed in vx already; do
 done
 : "${VIRTAX_API:?says where the cluster is}" "${VIRTAX_API_KEY:?is needed}"
 here=$(mktemp -d)
-network=
+network='' disk='' machine=''
 clean() {
     [ -z "$network" ] || for machine in $(vx machine list --network "$network" | grep -oE 'mch_[0-9a-f]+' | sort -u); do
         vx machine stop "$machine" --force >/dev/null 2>&1 || true
         vx machine remove "$machine" --disks boot >/dev/null 2>&1 || vx machine remove "$machine" >/dev/null 2>&1 || true
+    done
+    # Its disk, when it never came to a machine; and the points of copies, which are named after the machine they are of.
+    [ -z "$disk" ] || vx disk remove "$disk" >/dev/null 2>&1 || true
+    [ -z "$machine" ] || for point in $(vx point list | grep -F "$machine-already-" | grep -oE '\b[a-z]+_[0-9a-f]{16,}' | grep -vE '^(mch|dsk|net)_' | sort -u); do
+        vx point remove "$point" >/dev/null 2>&1 || true
     done
     [ -z "$network" ] || vx network remove "$network" >/dev/null 2>&1 || true
     rm -rf "$here"

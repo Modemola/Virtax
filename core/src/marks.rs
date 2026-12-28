@@ -65,7 +65,14 @@ impl Marks {
                 at += 1;
                 continue;
             }
-            let Some(end) = rest.iter().position(|b| *b == 0x07) else {
+            let end = rest[1..].iter().position(|b| matches!(b, 0x07 | 0x1b)).map(|at| at + 1);
+            if let Some(end) = end.filter(|end| rest[*end] == 0x1b) {
+                // Not one of ours, which end with a bell: another shell's, or cut short.
+                plain.extend_from_slice(&rest[..end]);
+                at += end;
+                continue;
+            }
+            let Some(end) = end else {
                 if rest.len() > LONGEST {
                     plain.push(0x1b);
                     at += 1;
@@ -165,6 +172,16 @@ mod tests {
         let mut wanted = ALL.to_vec();
         wanted.drain(at..at + answer.len());
         assert_eq!(bytes, wanted);
+    }
+
+    #[test]
+    fn a_mark_of_another_shell_holds_nothing_up() {
+        // Some end theirs with an escape and a backslash.
+        let said = b"\x1b]133;A\x1b\\$ \x1b]133;B;1\x07";
+        let (bytes, marks) = joined(Marks::default().read(said));
+        assert_eq!((bytes.as_slice(), marks), (said.as_slice(), vec![Mark::Prompt(1)]));
+        let (bytes, _) = joined(Marks::default().read(b"\x1b]133;A\x1b\\nested$ "));
+        assert_eq!(bytes, b"\x1b]133;A\x1b\\nested$ ");
     }
 
     #[test]

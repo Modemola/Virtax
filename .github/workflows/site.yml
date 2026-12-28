@@ -1,0 +1,17 @@
+name: site
+on:
+  push:
+    paths: [site/**, index.html, tests/site_*, .github/workflows/site.yml]
+permissions:
+  contents: read
+jobs:
+  page:
+    strategy:
+      fail-fast: false
+      matrix: { run: ["site_test.js", "site_soak.js 3"] }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --no-save --no-package-lock playwright@1.63.0 && npx playwright install --with-deps chromium
+      - run: node tests/${{ matrix.run }}

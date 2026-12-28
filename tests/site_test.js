@@ -28,7 +28,7 @@ const server = http.createServer((ask, give) => {
       await page.click("#next"); await ready(page); assert.match(await text(page, "#result"), says); await page.click("#yes"); await page.waitForSelector("#next:not([hidden])");
     }
     assert.match(await text(page, "#ask"), /best month March 2026/);
-    await page.click("#enter"); assert.match(await text(page, "#term"), /best 2026-03.*29 ms/); await page.click("#enter");
+    await page.click("#enter"); assert.match(await text(page, "#term"), /best 2026-039 ms/); await page.click("#enter");
     await page.click("#order"); await page.waitForFunction(() => /A big order/.test(document.querySelector("#term").textContent));
     await page.click("#enter"); await page.waitForFunction(() => /2026-07/.test(document.querySelector("#term").textContent));
     await page.click("#steps button:nth-child(5)"); assert.match(await text(page, "#fate"), /has not run/);
@@ -46,6 +46,59 @@ const server = http.createServer((ask, give) => {
     }
     if (width >= 360) assert.equal(tall.size, 1, `on ${width}x${height} the page jumps: ${[...tall]}`);
     await close(page);
+  };
+
+  // Answered by the keyboard alone: whoever does is never left without a place, and a key held down is one answer.
+  const byKeys = async () => {
+    const page = await open(), on = () => page.evaluate(() => document.activeElement.id), is = id => page.waitForFunction(id => document.activeElement.id === id, id);
+    await ready(page); await page.focus("#no"); await page.keyboard.press("Enter"); await is("next");
+    await page.keyboard.press("Enter"); await is("no"); assert.match(await text(page, "#result"), /removes 40 files/);
+    await page.keyboard.press("Tab"); await page.keyboard.down("Enter"); for (let n = 0; n < 40; n++) { await page.keyboard.down("Enter"); await page.waitForTimeout(30); }
+    await page.keyboard.up("Enter"); assert.equal(await on(), "next"); assert.match(await text(page, "#ask"), /12 ms later/);
+    await page.focus("#order"); await page.keyboard.press("Enter"); assert.equal(await on(), "enter"); await page.waitForTimeout(600);
+    await page.keyboard.press("Enter"); await page.waitForFunction(() => /2026-07/.test(document.querySelector("#term").textContent)); assert.equal(await on(), "enter");
+    // Elsewhere on the page y and n are only letters; and who clicks is not moved about.
+    await page.click("#next"); await ready(page); assert.notEqual(await on(), "no");
+    await page.evaluate(() => { document.querySelector("#copy").focus({ preventScroll: true }); scrollTo(0, 0); }); await page.keyboard.press("n"); await page.waitForTimeout(100);
+    assert.equal(await page.isDisabled("#yes"), false);
+    // The mark of where one is stands out from what is behind it.
+    const light = color => { const [r, g, b] = color.match(/[\d.]+/g).map(it => (it /= 255) <= .04045 ? it / 12.92 : ((it + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
+    for (const id of ["yes", "enter", "play", "copy"]) {
+      const [ring, behind] = await page.evaluate(id => {
+        document.getElementById(id).focus(); let it = document.getElementById(id).parentElement; while (it && getComputedStyle(it).backgroundColor === "rgba(0, 0, 0, 0)") it = it.parentElement;
+        return [getComputedStyle(document.getElementById(id)).outlineColor, getComputedStyle(it).backgroundColor];
+      }, id), [low, high] = [light(ring), light(behind)].sort((a, b) => a - b);
+      assert((high + .05) / (low + .05) > 3, `${id}: ${ring} on ${behind}`);
+    }
+    await close(page);
+  };
+
+  // Without motion the next button is there at once: the second half of a double click is not for it.
+  const twice = async () => {
+    const page = await open({ reducedMotion: "reduce" }); await ready(page); await page.dblclick("#no"); await page.waitForTimeout(100);
+    assert.equal(await page.isVisible("#next"), true); assert.match(await text(page, "#ask"), /untouched/); await close(page);
+  };
+
+  // The graphics card is taken away, for good or for a while; another screen has other pixels; and a bump under the pointer goes down.
+  const upset = async () => {
+    // Playwright's change of the pixels sends no event, so the page's question is kept, to be answered by hand.
+    const page = await open({}, () => { const ask = window.matchMedia.bind(window); window.asked = []; window.matchMedia = what => { const it = ask(what); if (/resolution/.test(what)) asked.push(it); return it; }; });
+    const tool = await page.context().newCDPSession(page); await ready(page);
+    const blocks = () => page.evaluate(() => { const it = map.canvas, pen = Object.assign(document.createElement("canvas"), { width: it.width, height: it.height }).getContext("2d"); map.draw(); pen.drawImage(it, 0, 0);
+      let count = 0; const all = pen.getImageData(0, 0, it.width, it.height).data; for (let n = 3; n < all.length; n += 4) count += all[n] > 200; return count; });
+    assert(await blocks() > 3000); const wide = await page.evaluate(() => map.canvas.width);
+    await tool.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false });
+    for (let n = 1; n < 3; n++) { await page.evaluate(() => asked.at(-1).dispatchEvent(new Event("change"))); assert.equal(await page.evaluate(() => asked.length), n + 1); }
+    assert.equal(await page.evaluate(() => map.canvas.width), wide * 2);
+    await page.evaluate(() => { map.hover(200, 100); map.leave(); map.set({ copy: 1 }); }); assert.equal(await page.evaluate(() => map.now.near), 0);
+    await page.evaluate(() => { window.card = map.gl.getExtension("WEBGL_lose_context"); card.loseContext(); }); await page.waitForTimeout(200);
+    await page.evaluate(() => card.restoreContext()); await page.waitForTimeout(300); assert(await blocks() > 3000); assert(await page.evaluate(() => !!map.gl));
+    await page.evaluate(() => card.loseContext()); await page.waitForTimeout(3400); assert(await blocks() > 3000, "the map stays empty"); assert(await page.evaluate(() => !map.gl));
+    await close(page);
+  };
+
+  const without = async () => {
+    const page = await open({ javaScriptEnabled: false }); assert(await page.isVisible("#stage a[href*=readme]")); assert(!await page.isVisible("#yes")); assert(await page.isVisible("#code")); await close(page);
   };
 
   const rough = async () => {
@@ -85,7 +138,7 @@ const server = http.createServer((ask, give) => {
   };
 
   await Promise.all([story(), story({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), story({ reducedMotion: "reduce" }),
-    story({}, () => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === "webgl" ? null : get.call(this, kind, ...rest); }; }), rough(), fits(390, 664), fits(375, 553), fits(360, 640), fits(320, 568), fits(430, 740), fits(844, 390)]);
+    story({}, () => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === "webgl" ? null : get.call(this, kind, ...rest); }; }), rough(), byKeys(), twice(), upset(), without(), fits(390, 664), fits(375, 553), fits(360, 640), fits(320, 568), fits(430, 740), fits(844, 390)]);
   await smooth("a desktop", {}); await smooth("a phone", { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
   assert.deepEqual(problems, []); console.log("OK"); await browser.close(); server.close();
 })().catch(error => { console.error(error); process.exit(1); });

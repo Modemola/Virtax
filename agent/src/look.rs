@@ -19,6 +19,8 @@ struct File {
     /// Mode and owner: all there is to compare of a directory, whose time changes with what is in it.
     kept: (u32, u32, u32),
     modified: (i64, i64),
+    /// A program can set the time above to what it was, but not this one.
+    touched: (i64, i64),
 }
 
 pub struct Look {
@@ -30,7 +32,7 @@ pub struct Look {
 impl Look {
     pub fn new(root: &Path, shell: Option<i32>) -> Self {
         let mut files = BTreeMap::new();
-        let mut left = vec![root.to_owned()];
+        let mut left = files::tops(root);
         while let Some(directory) = left.pop() {
             let Ok(entries) = fs::read_dir(&directory) else {
                 continue;
@@ -57,6 +59,11 @@ impl Look {
                         } else {
                             (it.mtime(), it.mtime_nsec())
                         },
+                        touched: if it.is_dir() {
+                            (0, 0)
+                        } else {
+                            (it.ctime(), it.ctime_nsec())
+                        },
                     },
                 );
             }
@@ -64,12 +71,7 @@ impl Look {
         let own = std::process::id() as i32;
         let mut all = processes::all();
         all.retain(|pid, it| {
-            !it.kernel
-                && *pid != 1
-                && *pid != own
-                && !processes::is_guard(*pid)
-                && Some(*pid) != shell
-                && it.state != 'Z'
+            !it.kernel && *pid != 1 && *pid != own && !processes::is_guard(*pid) && Some(*pid) != shell && !it.dead
         });
         Self {
             files,

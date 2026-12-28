@@ -20,16 +20,44 @@ const EVENTS: u32 = libc::IN_MODIFY
     | libc::IN_DONT_FOLLOW
     | libc::IN_EXCL_UNLINK;
 /// What the kernel makes up, and Already's own directory.
-const NOT: [&str; 4] = ["proc", "sys", "dev", ".already"];
+const NOT: [&str; 4] = ["proc", "sys", "dev", OURS];
+const OURS: &str = ".already";
+/// But this one holds what programs put there.
+const SHARED: &str = "dev/shm";
 
 /// What Virtax's own init writes when it gives a machine its name and its name servers, then moves in place. It does so in
 /// each copy as it starts, so it tells nothing of what the person's programs do.
 const VIRTAX: [&str; 3] = ["hostname.virtax", "hosts.virtax", ".resolv.conf.virtax"];
 
-/// Whether something in a directory is the kernel's, Already's or Virtax's.
+/// Where to begin when everything is to be seen.
+pub fn tops(root: &Path) -> Vec<PathBuf> {
+    let shared = root.join(SHARED);
+    let mut tops = vec![root.to_owned()];
+    tops.extend(shared.is_dir().then_some(shared));
+    tops
+}
+
+/// Whether something in a directory is the kernel's or Virtax's, or what Already writes there while a command runs. All
+/// else of Already's is told of: a command has no business there.
 pub fn not_the_persons(root: &Path, directory: &Path, name: &std::ffi::OsStr) -> bool {
-    directory == root && NOT.iter().any(|not| name == *not)
+    directory == root && NOT.iter().any(|not| name == *not && *not != OURS)
+        || directory == root.join(OURS) && name == "cwd"
         || directory == root.join("etc") && VIRTAX.iter().any(|it| name == *it)
+}
+
+fn mounts() -> Vec<u8> {
+    fs::read("/proc/self/mountinfo").unwrap_or_default()
+}
+
+/// Has the disk hold all of a file. Never waits for a pipe, and never follows a link.
+pub fn sync(path: &Path) {
+    let mut open = fs::OpenOptions::new();
+    open.read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    if let Ok(file) = open.open(path)
+        && file.metadata().is_ok_and(|it| it.is_file())
+    {
+        let _ = file.sync_data();
+    }
 }
 
 const WRITTEN_MOST: usize = 4096;
@@ -44,6 +72,8 @@ pub struct Files {
     written: HashSet<PathBuf>,
     /// Files Virtax put in place, with the number and time they had then.
     by_virtax: HashMap<PathBuf, (u64, i64, i64)>,
+    /// The file systems there were when all was watched last.
+    mounts: Vec<u8>,
     /// A directory could not be watched, so nothing can be promised.
     blind: Option<String>,
 }
@@ -66,9 +96,10 @@ impl Files {
             names: HashMap::new(),
             written: HashSet::new(),
             by_virtax: HashMap::new(),
+            mounts: mounts(),
             blind: None,
         };
-        files.watch_under(files.root.clone());
+        files.watch_all();
         Ok(files)
     }
 
@@ -76,8 +107,22 @@ impl Files {
         self.fd.as_raw_fd()
     }
 
-    fn watch_under(&mut self, top: PathBuf) {
-        let mut left = vec![top];
+    fn watch_all(&mut self) {
+        self.watch_under(tops(&self.root));
+    }
+
+    /// Forgets what changed so far. Nothing tells of a new file system, so it is looked for.
+    pub fn begin(&mut self) {
+        let _ = self.changed();
+        let mounts = mounts();
+        if mounts != self.mounts {
+            self.mounts = mounts;
+            self.watch_all();
+            let _ = self.changed();
+        }
+    }
+
+    fn watch_under(&mut self, mut left: Vec<PathBuf>) {
         while let Some(directory) = left.pop() {
             if !self.watch(&directory) {
                 continue;
@@ -103,7 +148,8 @@ impl Files {
         let watch = unsafe { libc::inotify_add_watch(self.fd(), name.as_ptr(), EVENTS) };
         if watch < 0 {
             let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::NotFound {
+            // It may be gone, or a file by now: that made an event of its own.
+            if !matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) {
                 self.blind = Some(format!("cannot watch {}: {error}", directory.display()));
             }
             return false;
@@ -139,6 +185,7 @@ impl Files {
     /// Reads all events there are; the first, in words. New directories are watched from here on.
     pub fn changed(&mut self) -> Option<String> {
         let mut first = None;
+        let mut missed = false;
         let mut by_virtax = None;
         let mut buffer = vec![0_u8; 64 * 1024];
         loop {
@@ -157,6 +204,7 @@ impl Files {
                 at += 16 + length;
                 if mask & libc::IN_Q_OVERFLOW != 0 {
                     first.get_or_insert_with(|| "too many files changed to follow".to_owned());
+                    missed = true;
                     continue;
                 }
                 let Some(directory) = self.names.get(&watch) else {
@@ -187,9 +235,16 @@ impl Files {
                     self.written.insert(path.clone());
                 }
                 if mask & libc::IN_ISDIR != 0 && mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 {
-                    self.watch_under(path);
+                    self.watch_under(vec![path]);
                 }
             }
+        }
+        if missed {
+            // Directories may have been made that nobody told of.
+            self.watch_all();
+        }
+        if first.is_none() && mounts() != self.mounts {
+            first = Some("a file system was mounted or taken away".to_owned());
         }
         first.or_else(|| self.blind.clone())
     }

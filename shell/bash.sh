@@ -4,11 +4,15 @@ for __already_file in /etc/bash.bashrc ~/.bashrc; do
 done
 unset __already_file
 __already_n=${__already_n:-0}
-echo $$ > "${ALREADY_DIR:-/.already}/shell"
+echo $$ >| "${ALREADY_DIR:-/.already}/shell"
 
+# How the last command ended, before other prompt programs run.
+__already_first() { __already_status=$?; return $__already_status; }
 # Before each prompt: the last command ended, and the prompt has a number. Runs last, as a prompt program may set PS1.
 __already_prompt() {
     local status=$?
+    status=${__already_status:-$status}
+    unset __already_status
     printf '\e]133;D;%s\a' "$status"
     __already_n=$((__already_n + 1))
     [ $__already_n != 1 ] || __already_past
@@ -19,9 +23,9 @@ __already_prompt() {
     return "$status"
 }
 if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then
-    PROMPT_COMMAND+=(__already_prompt)
+    PROMPT_COMMAND=(__already_first "${PROMPT_COMMAND[@]}" __already_prompt)
 else
-    PROMPT_COMMAND=${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}__already_prompt
+    PROMPT_COMMAND=__already_first$'\n'${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}__already_prompt
 fi
 # At the first prompt, once: what the shell remembers of earlier sessions, so that guessing need not begin at nothing.
 __already_past() {
@@ -47,7 +51,8 @@ __already_ask() {
 }
 
 # The private keys: say the line, and empty it. Builtins alone, so that asking changes nothing.
-__already_say() { printf '\e]7771;%s;%s\a' "$__already_n" "$READLINE_LINE"; }
+# A bell or an escape in the line would end what is said of it too early: another sign stands for it, which no guess has.
+__already_say() { printf '\e]7771;%s;%s\a' "$__already_n" "${READLINE_LINE//[$'\a\e']/$'\x01'}"; }
 __already_clear() { READLINE_LINE='' READLINE_POINT=0; }
 # The third ends a history search and does nothing else (it sets the mark where the cursor is).
 for __already_map in emacs vi-insert vi-command; do

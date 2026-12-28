@@ -16,6 +16,7 @@
 <link rel="preload" href="fonts/unbounded.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<noscript><style>.map,.pane,.stage .note,#typing .term,.row,#race,#killed,#saves,#copy{display:none}</style></noscript>
 </head>
 <body>
 <header class="field band top">
@@ -27,10 +28,11 @@
 <section class="field band stage" id="stage" aria-label="An agent's command, tried in a copy">
   <h1>See what a command does before it does it</h1>
   <p class="lead">Already tries it in a copy of your machine first.</p>
+  <noscript><p>This demo needs JavaScript. <a href="https://github.com/Modemola/Virtax#readme">The README</a> shows the same in moving pictures.</p></noscript>
   <div class="map">
     <canvas id="map" aria-hidden="true"></canvas>
     <div class="plate" id="plateA"><p></p></div>
-    <div class="plate" id="plateB"><p></p></div>
+    <div class="plate" id="plateB" aria-hidden="true"><p></p></div>
   </div>
   <div class="pane">
     <div class="says">
@@ -98,7 +100,6 @@
 </section>
 </main>
 <footer class="band tint"><p>Already is open source under Apache 2.0, made for the virtax Holiday Hackathon. <a href="https://github.com/Modemola/Virtax">github.com/Modemola/Virtax</a></p></footer>
-<noscript><p class="band">The demo needs JavaScript. The README on GitHub shows the same in pictures.</p></noscript>
 <script src="map.js"></script>
 <script src="page.js"></script>
 </body>
