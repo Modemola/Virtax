@@ -124,6 +124,18 @@ class Test(unittest.TestCase):
         pane.read_quiet = lambda wait: time.sleep(wait)
         self.base.leaves_nothing(e2e_test.Terminal.__new__(type("Quiet", (), {"read": lambda s, w: time.sleep(w), "events": lambda s: []})))
 
+    def test_9_it_goes_on_after_more_copies_than_one_memory_may_have(self):
+        # Virtax takes no more than 64 of a memory that others share.
+        pane, agent = self.open(); slowest = 0
+        for number in range(1, 81):
+            asked, began = agent.run(f"echo {number} >> /shop/log"), time.monotonic()
+            shown = pane.answer("y" if number % 3 else "n"); slowest = max(slowest, time.monotonic() - began)
+            self.assertIn("it ran in a copy", shown, f"at {number}")
+            if not number % 3: pane.until("what should the agent know?"); pane.type("\r")
+            self.assertEqual(agent.said(asked)[1], not number % 3, f"at {number}")
+        self.assertEqual(self.there("cat /shop/log").split(), [str(n) for n in range(1, 81) if n % 3])
+        print(f"\nthe longest from a request to its answer: {slowest:.1f} s; left alone {pane.count('rest')} times")
+
     def test_2_what_needs_the_network_runs_after_the_yes(self):
         pane, agent = self.open()
         reach = "python3 -c \"import socket; socket.create_connection(('1.1.1.1', 443), 3); print('reached')\" && echo once >> /shop/log"

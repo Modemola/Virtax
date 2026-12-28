@@ -20,7 +20,7 @@ jobs:
   whole:
     strategy:
       fail-fast: false
-      matrix: { part: [ask-1, ask-2, kill-1, kill-2, kill-3, kill-4, kill-5, shown, scenarios, chain, moment, slowdown, demo, demo-2, demo-3, try, soak-typing, soak-typing-93136, soak-asking, session-test, session-compile, session-data, session-look, session-test-2, session-compile-2, session-data-2, session-test-3, session-compile-3, session-data-3] }
+      matrix: { part: [ask-1, ask-2, kill-1, kill-2, kill-3, kill-4, kill-5, shown, scenarios, chain, long-typing, long-asking, moment, slowdown, demo, demo-2, demo-3, try, soak-typing, soak-typing-93136, soak-asking, session-test, session-compile, session-data, session-look, session-test-2, session-compile-2, session-data-2, session-test-3, session-compile-3, session-data-3] }
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -53,6 +53,10 @@ jobs:
             python3 tests/e2e_test.py $(printf -- '-k test_%s ' $tests); exit ;;
           ask-1) python3 tests/ask_test.py -k test_1 -k test_2 -k test_3 -k test_7; exit ;;
           ask-2) python3 tests/ask_test.py -k test_4 -k test_5 -k test_6 -k test_8; exit ;;
+          long-typing) python3 tests/e2e_test.py -k test_c6 || { bad=1; }
+            sudo journalctl --no-pager -o cat -u 'virtax*' | grep -E 'merged into one|layers, as many' | cut -c1-300 | tail -20; exit ${bad:-0} ;;
+          long-asking) python3 tests/ask_test.py -k test_9 || { bad=1; }
+            sudo journalctl --no-pager -o cat -u 'virtax*' | grep -E 'merged into one|layers, as many' | cut -c1-300 | tail -20; exit ${bad:-0} ;;
           moment) python3 tests/e2e_test.py -k test_8; exit ;;
           session-*) kind=${PART#session-}; python3 measure/sessions.py ${kind%-*}; exit ;;
           shown) python3 tests/e2e_test.py -k test_a; exit ;;

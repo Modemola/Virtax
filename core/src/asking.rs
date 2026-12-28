@@ -13,8 +13,8 @@ use crate::marks::{ASK, CLEAR, Mark, Marks, Piece};
 const LINE: &str = " __already_ask";
 /// How long a shell or an agent may take to answer.
 const ANSWERS: u64 = 5_000;
-/// How long making a copy may take: well under a second is usual.
-const MAKING: u64 = 60_000;
+/// How long making a copy may take: well under a second is usual, but before some the machine is to rest alone first.
+const MAKING: u64 = 90_000;
 /// How often a command is tried anew because the machine changed. Then a yes runs it in the machine itself.
 const TRIES: u32 = 3;
 /// More of what a command wrote is not kept: the first and the last of it are.
