@@ -52,13 +52,13 @@ def main():
     person = video.load("agent.json"); asked = next(t for t, who, text in person if who == "person" and "clean.sh" in text)
     result = next(t for t, who, text in person if who == "person" and "removes 5138 files" in text)
     out["hook"] = film(side("person", 98, 16), 16, lambda t: asked if t < 6.6 else result + 0.3)
-    # 2: the cut points of demo/video.py.
-    parts = [(0, 49.6), (8.2, 166.5), (15.8, 197.0), (17.0, 205.4), (21.0, 235.2), (22.2, 240.1), (26.0, 263.9)]
+    # 2: cut like demo/video.py, in step with the voice. Only waiting is left out.
+    parts = [(0, 50.4), (10.4, 166.5), (19.0, 197.0), (19.8, 205.4), (22.9, 235.2), (23.6, 240.1), (26.5, 263.9)]
     for name in ("agent", "person"): out[name] = film(side(name, 98, 16), 33, cut(parts))
     # 4: one command, typed over its guess.
     typed = video.Term(video.load("already.cast"), 92, 10); typed.guesses = True
     enter = [t for t, _, text in video.load("already.cast") if "133;C;8" in text][0]
-    out["typing"] = film(typed, 14, lambda t: enter - 6.5 + t)
+    out["typing"] = film(typed, 14, lambda t: enter - 8.8 + t)
     # 5: both, 2.5 times as fast, with the waiting counted as demo/record.py measured it.
     out["waits"] = {}
     for name in ("plain", "already"):

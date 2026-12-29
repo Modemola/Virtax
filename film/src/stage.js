@@ -24,7 +24,8 @@ const Last = {
     void main() {
       // A little depth of field, by height in the picture: near and far fall out of focus, as with a lens held close.
       float off = blur * smoothstep(.24, .75, abs(at.y - focus)) * size.y * .0032; vec3 c = vec3(0.); float n = 0.;
-      for (int i = 0; i < 12; i++) { float a = float(i) * 2.39996, r = sqrt(float(i) / 12.); c += texture2D(tDiffuse, at + vec2(cos(a), sin(a)) * r * off / size).rgb; n += 1.; }
+      if (off < .4) { c = texture2D(tDiffuse, at).rgb; n = 1.; }
+      else for (int i = 0; i < 12; i++) { float a = float(i) * 2.39996, r = sqrt(float(i) / 12.); c += texture2D(tDiffuse, at + vec2(cos(a), sin(a)) * r * off / size).rgb; n += 1.; }
       c = film(c / n * .92); c = mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - .055, step(.0031308, c));
       vec2 v = at - .5; c = mix(vec3(.035, .051, .169), c, 1. - smoothstep(.42, .95, length(v * vec2(1., .86))) * .6);
       // Grain, which is also what keeps the dark gradients from showing steps.
@@ -44,15 +45,16 @@ export class Stage {
     const floor = this.floor = new T.Mesh(new T.PlaneGeometry(200, 200), new T.MeshStandardMaterial({ color: "#070c2c", roughness: 0.9, metalness: 0 })); floor.rotation.x = -Math.PI / 2; floor.position.y = -1.1; floor.receiveShadow = true; this.scene.add(floor);
     const target = new T.WebGLRenderTarget(wide, high, { type: T.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(r, target); this.composer.setPixelRatio(1); this.composer.setSize(wide, high); this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new T.Vector2(wide / 2, high / 2), 0.2, 0.55, 0.9); this.composer.addPass(this.bloom);
+    this.bloom = new UnrealBloomPass(new T.Vector2(wide / 2, high / 2), 0.2, 0.55, 0.9); this.composer.addPass(this.bloom); this.bloom.setSize(wide / 2, high / 2);  // it is soft anyway: a quarter of the work
     this.last = new ShaderPass(Last); this.last.uniforms.size.value.set(wide, high); this.composer.addPass(this.last);
   }
   // shift: how far the picture is moved, in parts of its width and height, to leave room for a terminal
   look(from, to, { fov = 26, shift = [0, 0], focus = 0.5, blur = 1 } = {}) {
-    const c = this.camera; c.position.set(...from); c.fov = fov; c.setViewOffset(this.wide, this.high, -shift[0] * this.wide, -shift[1] * this.high, this.wide, this.high); c.lookAt(...to); c.updateMatrixWorld();
+    this.seen = JSON.stringify([from, to, fov, shift, focus, blur]); const c = this.camera; c.position.set(...from); c.fov = fov; c.setViewOffset(this.wide, this.high, -shift[0] * this.wide, -shift[1] * this.high, this.wide, this.high); c.lookAt(...to); c.updateMatrixWorld();
     this.last.uniforms.focus.value = focus; this.last.uniforms.blur.value = blur;
   }
   // Where a point of the room is in the picture, in the pixels of a frame of 1920 by 1080.
   spot(x, y, z) { const v = new T.Vector3(x, y, z).project(this.camera); return [(v.x + 1) * 960, (1 - v.y) * 540]; }
-  draw(frame) { this.last.uniforms.frame.value = frame; this.renderer.info.autoReset = false; this.renderer.info.reset(); this.composer.render(); }
+  // Nothing in the room has changed since the last frame: its picture is still there, and only what is flat is drawn anew.
+  draw(frame, state) { const now = this.seen + state; if (now === this.drawn) return; this.drawn = now; this.last.uniforms.frame.value = frame; this.renderer.info.autoReset = false; this.renderer.info.reset(); this.composer.render(); }
 }
