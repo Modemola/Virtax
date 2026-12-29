@@ -121,6 +121,10 @@ shows them, with `-already-` in their names.
 
 ## What it uses of virtax
 
+virtax's roadmap plans [Apps](https://virtax.dev/roadmap/): higher abstractions on the same compute layer, AI sandboxes among them.
+Already is a tool of that kind. It is not installed in the cluster: it runs beside you, reaches virtax only through the public
+Rust SDK, and uses:
+
 - **Points of a running machine**, some 0.2 s each here. A copy is started before the point's memory is saved to the pool:
   virtax allows that on the same worker, and it saves seconds.
 - **Commands the machine keeps**: the shell and the agent live in the machine's memory, so a copy has them too, and Already
