@@ -64,7 +64,7 @@ export class Film {
     const { pen, stage, terms } = this, second = 11 + t * 2.5; stage.look([0, 19, 27], [0, 0, 0], { shift: [0, 0.26], blur: 1.4 }); this.put({ at: [0, -0.4, 0], dim: 0.3, glow: 0.5 }); this.veil(t);
     [["plain", "a plain terminal", Ink.soft], ["already", "Already", Ink.kept]].forEach(([name, title, colour], n) => {
       const x = 96 + n * 878, waited = terms.waits[name].reduce((sum, [from, to]) => sum + Math.max(0, Math.min(second, to) - from), 0), now = terms.waits[name].some(([from, to]) => second >= from && second < to);
-      pen.window(x, 62, 850, 780, title, colour); pen.terminal(at(terms[`twice_${name}`], t), x + 26, 118, { size: 28, high: 1.38, cursor: true });
+      pen.window(x, 62, 850, 780, title, colour); pen.c.save(); pen.c.beginPath(); pen.c.rect(x, 100, 832, 600); pen.c.clip(); pen.terminal(at(terms[`twice_${name}`], t), x + 26, 118, { size: 28, high: 1.38, cursor: true }); pen.c.restore();
       pen.text("waited", x + 26, 802, { size: 32, fill: Ink.soft }); pen.text(`${waited.toFixed(1)} s`, x + 824, 806, { size: 60, font: "Unbounded", weight: 700, align: "right", fill: n ? Ink.kept : now ? Ink.gold : Ink.text });
       pen.c.fillStyle = "#1a2258"; pen.c.fillRect(x + 26, 718, 798, 10); pen.c.fillStyle = n ? Ink.kept : Ink.gold; pen.c.fillRect(x + 26, 718, 798 * waited / 25, 10);
     });
