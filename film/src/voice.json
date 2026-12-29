@@ -1,0 +1,10 @@
+["An AI agent wants to clean up old build files. Looks harmless. Do you say yes? It would have deleted 5,138 files, the database among them. We know, because it already ran. In a copy.",
+"Say no, and nothing happened to your machine. The agent is told what its command would have done, and why you refused. So it tries something smaller: just the forty old build files. This time you say yes, and the copy becomes your machine, twelve milliseconds later. It goes on: the database is migrated, the report runs, and the shop is still there.",
+"This is Already: an undo button you press before the command runs. Virtax copies the whole running machine: shell, programs, memory and files. The command runs in the copy. Say yes, and you don't run it again. The copy becomes your machine.",
+"It works for your own typing too. In grey is the command it guesses, and its real result, before you've typed anything. Press Enter, and it's already done.",
+"The same work, twice. Restore a database, migrate it, run a report. Already runs up to three commands ahead, each in a copy of the last. This is a best case: it knows what comes next. When its guesses are right, the waiting is gone.",
+"What if something changes while you look? A big order comes in. The guess is no longer true, so it's thrown away, and the command runs as usual. Before using any copy, Already freezes the machine and checks again. If something it watches has changed, the copy isn't used.",
+"Under the hood: live captures of a running machine, copies of copies, shells that live on in memory, and no network in a copy until you say yes. All through Virtax's public Rust SDK.",
+"And if Already itself is killed? We killed it at nine steps. No command was cut in half or run twice.",
+"Over whole work sessions, wrong guesses included, it saved about a fifth to a half of the waiting. Where nothing repeats, it changes almost nothing.",
+"Already. Try it in your browser now, or install it on your own Virtax cluster."]
