@@ -1,0 +1,159 @@
+1
+00:00:00,300 --> 00:00:03,755
+An AI agent wants to clean up old build files.
+
+2
+00:00:03,950 --> 00:00:05,150
+Looks harmless.
+
+3
+00:00:05,200 --> 00:00:06,400
+Do you say yes?
+
+4
+00:00:07,200 --> 00:00:12,639
+It would have deleted 5,138 files, the database among them.
+
+5
+00:00:12,900 --> 00:00:15,652
+We know, because it already ran. In a copy.
+
+6
+00:00:16,400 --> 00:00:18,925
+Say no, and nothing happened to your machine.
+
+7
+00:00:22,400 --> 00:00:26,709
+The agent is told what its command would have done, and why you refused.
+
+8
+00:00:26,800 --> 00:00:30,882
+So it tries something smaller: just the forty old build files.
+
+9
+00:00:31,100 --> 00:00:36,342
+This time you say yes, and the copy becomes your machine, twelve milliseconds later.
+
+10
+00:00:36,600 --> 00:00:40,438
+It goes on: the database is migrated, the report runs,
+
+11
+00:00:42,700 --> 00:00:44,132
+and the shop is still there.
+
+12
+00:00:49,200 --> 00:00:53,484
+This is Already: an undo button you press before the command runs.
+
+13
+00:00:53,800 --> 00:00:58,662
+Virtax copies the whole running machine: shell, programs, memory and files.
+
+14
+00:00:59,000 --> 00:01:00,815
+The command runs in the copy.
+
+15
+00:01:01,100 --> 00:01:03,089
+Say yes, and you don't run it again.
+
+16
+00:01:03,600 --> 00:01:05,307
+The copy becomes your machine.
+
+17
+00:01:07,300 --> 00:01:09,215
+It works for your own typing too.
+
+18
+00:01:09,600 --> 00:01:14,979
+In grey is the command it guesses, and its real result, before you've typed anything.
+
+19
+00:01:16,000 --> 00:01:17,914
+Press Enter, and it's already done.
+
+20
+00:01:21,300 --> 00:01:25,764
+The same work, twice. Restore a database, migrate it, run a report.
+
+21
+00:01:28,000 --> 00:01:32,172
+Already runs up to three commands ahead, each in a copy of the last.
+
+22
+00:01:33,200 --> 00:01:36,103
+This is a best case: it knows what comes next.
+
+23
+00:01:37,200 --> 00:01:39,832
+When its guesses are right, the waiting is gone.
+
+24
+00:01:44,300 --> 00:01:46,492
+What if something changes while you look?
+
+25
+00:01:47,600 --> 00:01:49,093
+A big order comes in.
+
+26
+00:01:49,800 --> 00:01:54,973
+The guess is no longer true, so it's thrown away, and the command runs as usual.
+
+27
+00:01:55,500 --> 00:01:59,676
+Before using any copy, Already freezes the machine and checks again.
+
+28
+00:02:00,400 --> 00:02:04,060
+If something it watches has changed, the copy isn't used.
+
+29
+00:02:05,300 --> 00:02:08,457
+Under the hood: live captures of a running machine,
+
+30
+00:02:08,699 --> 00:02:09,981
+copies of copies,
+
+31
+00:02:10,300 --> 00:02:12,071
+shells that live on in memory,
+
+32
+00:02:12,500 --> 00:02:15,580
+and no network in a copy until you say yes.
+
+33
+00:02:15,900 --> 00:02:18,679
+All through Virtax's public Rust SDK.
+
+34
+00:02:20,300 --> 00:02:22,091
+And if Already itself is killed?
+
+35
+00:02:23,000 --> 00:02:24,529
+We killed it at nine steps.
+
+36
+00:02:26,800 --> 00:02:29,280
+No command was cut in half or run twice.
+
+37
+00:02:31,200 --> 00:02:37,381
+Over whole work sessions, wrong guesses included, it saved about a fifth to a half of the waiting.
+
+38
+00:02:37,900 --> 00:02:40,890
+Where nothing repeats, it changes almost nothing.
+
+39
+00:02:42,500 --> 00:02:43,644
+Already.
+
+40
+00:02:43,700 --> 00:02:48,021
+Try it in your browser now, or install it on your own Virtax cluster.
