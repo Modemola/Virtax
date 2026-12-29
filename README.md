@@ -144,7 +144,9 @@ in the code.
   good. Only the worker's log said why; to a client the point just never got ready. Already counts, and lets the machine be the only
   one for some seconds in time: 81 commands and 80 requests in a row now go through (`test_c6`, `test_9`).
 - **A full pool stops the machine, not the copy.** Copies that are kept hold on to about 150 MiB each. When a pool of 20 GiB was full, the next
-  write in the live machine waited, for good. Already looks before each copy and stops making them in time.
+  write in the live machine waited, and was still waiting when we gave up. By virtax's docs it waits until there is room again,
+  and `vx machine get` says so on its `Waiting for` line; we did not try freeing any. Already looks before each copy and stops
+  making them in time.
 - **A capture holds the machine still for a moment**, and other calls to it are refused just then (`WrongPhase`). Whoever starts
   while an earlier program's copy is still being made has to ask again.
 
