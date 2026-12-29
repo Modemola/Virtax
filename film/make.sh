@@ -5,3 +5,4 @@ python3 src/terms.py > /dev/null; sh src/build.sh
 python3 src/voice.py; python3 src/sound.py
 node src/all.js "${SCALE:-1}" "${STEP:-1}"
 sh src/join.sh
+node src/thumbnail.js

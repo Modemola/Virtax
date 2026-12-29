@@ -59,10 +59,11 @@ def main():
     typed = video.Term(video.load("already.cast"), 92, 10); typed.guesses = True
     enter = [t for t, _, text in video.load("already.cast") if "133;C;8" in text][0]
     out["typing"] = film(typed, 14, lambda t: enter - 8.8 + t)
-    # 5: both, 2.5 times as fast, with the waiting counted as demo/record.py measured it.
+    # 5: as wide as it was recorded (narrower, a long guess would overwrite itself); the film cuts it off at the window's edge.
+    # Both, 2.5 times as fast, with the waiting counted as demo/record.py measured it.
     out["waits"] = {}
     for name in ("plain", "already"):
-        term = video.Term(video.load(f"{name}.cast"), 48, 18); term.guesses = name == "already"
+        term = video.Term(video.load(f"{name}.cast"), 100, 18); term.guesses = name == "already"
         out[f"twice_{name}"] = film(term, 23, lambda t: 11 + t * 2.5); out["waits"][name] = video.waits(f"{name}.cast")
     # 6: an order comes in while the guess stands there.
     frames = video.load("changed.json"); marks = {text: t for t, what, text in frames if what == "m"}
