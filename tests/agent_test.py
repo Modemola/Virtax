@@ -261,14 +261,16 @@ class Test(unittest.TestCase):
         time.sleep(0.2)
         self.assertNotIn("T", open(f"/proc/{pid}/stat").read().split(") ")[1][0])
 
-    COUNTS = "import ctypes, threading\ndef go():\n while True: open(D+'/n','w').write(str(time.time())); time.sleep(0.01)\n"
+    COUNTS = "import ctypes, threading\ndef go():\n last = most = 0\n while True:\n  now = time.monotonic(); most = max(most, now - (last or now)); last = now\n  open(D+'/n.new','w').write(str(most)); os.rename(D+'/n.new', D+'/n'); time.sleep(0.01)\n"
 
     def stood(self, order="hold 1"):
-        """How long nothing was written while it held everything, until it let go by itself. (The test stands still too.)"""
-        times = lambda: os.stat(f"{self.dir}/n").st_mtime
+        """The longest the child stood still, as it saw it itself, until all was let go again. (The test stands still too.)"""
         self.agent.process.stdin.write(f"{order}\n".encode()); self.agent.process.stdin.flush()
-        time.sleep(0.05); last = times(); time.sleep(0.1)
-        return times() - last
+        # Whichever of the two goes on first afterwards: the child gets time to say it.
+        for _ in range(20):
+            time.sleep(0.05); stood = float(open(f"{self.dir}/n").read())
+            if stood > 1: break
+        return stood
 
     def test_a_name_cut_in_the_middle_of_a_letter_hides_no_process(self):
         self.child(self.COUNTS + "ctypes.CDLL(None).prctl(15, 'uebertragungen\u00fc'.encode()[:15], 0, 0, 0); go()")
