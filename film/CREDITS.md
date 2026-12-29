@@ -10,6 +10,7 @@ Nothing here was bought. No logo, person or stock footage is in the film.
 | esbuild | https://github.com/evanw/esbuild | MIT |
 | The voice: Kokoro-82M, `am_michael`, a synthetic voice | https://huggingface.co/hexgrad/Kokoro-82M | Apache 2.0 |
 | kokoro-onnx, which runs it | https://github.com/thewh1teagle/kokoro-onnx | MIT |
+| eSpeak NG, which tells the voice how words sound | https://github.com/espeak-ng/espeak-ng | GPL 3.0 (used as a tool; no part of it is in the film) |
 | pyte, which reads the recorded terminals | https://github.com/selectel/pyte | LGPL 3.0 |
 | Music and sounds | worked out in `src/sound.py`, for this film | that of this repository |
 | Machines, light and room | made in `src/slab.js` and `src/stage.js`, for this film | that of this repository |
