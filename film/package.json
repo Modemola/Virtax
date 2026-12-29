@@ -1,0 +1,2 @@
+{ "name": "already-film", "private": true, "license": "MIT",
+  "dependencies": { "three": "0.188.0", "@fontsource/jetbrains-mono": "^5.0.0" }, "devDependencies": { "esbuild": "^0.28.2" } }
