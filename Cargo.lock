@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "already"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "already-core",
  "libc",
@@ -25,14 +25,14 @@ dependencies = [
 
 [[package]]
 name = "already-agent"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "already-core"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "anyhow"
