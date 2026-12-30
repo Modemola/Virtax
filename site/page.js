@@ -16,10 +16,10 @@ const steps = [
     lines: [["changes nothing", "good big"], ["│ report: 12 months, best 2026-03", "out"]], said: "y", ms: 15 },
 ];
 const fresh = { copy: 0, wipe: 0, build: 0, drop: 0, move: 0, growing: 0 };
-const map = window.map = new DiskMap($("map"), ({ a, b, wide, high, spare, over }) => { document.querySelector(".map").style.marginBottom = `${-spare}px`; [["plateA", a], ["plateB", b]].forEach(([id, [x, y]]) => Object.assign($(id).style, { transform: `translate(${x - 5}px,${y - over - 5}px)`, width: `${wide + 9}px`, height: `${high + 9}px` })); });
+const room = document.querySelector(".map"), map = window.map = new DiskMap($("map"), ({ a, b, wide, high, spare, over, cell, dpr }) => { document.querySelector(".map").style.marginBottom = `${-spare}px`; [["plateA", a], ["plateB", b]].forEach(([id, [x, y]]) => Object.assign($(id).style, { transform: `translate(${x - 5}px,${y - over - 5}px)`, width: `${wide + 9}px`, height: `${high + 9}px` })); const gap = cell - Math.max(1, Math.floor(cell * dpr * .8)) / dpr; for (const [name, px] of [["cell", cell], ["gap", gap], ["from", 3 - gap / 2]]) room.style.setProperty(`--${name}`, `${px}px`); });
 let at = 0, open = false, run = 0, after = null;
 $("dots").replaceChildren(...steps.map(() => document.createElement("li")));
-const place = event => { const box = $("map").getBoundingClientRect(); return [event.clientX - box.left, event.clientY - box.top]; }, room = document.querySelector(".map");
+const place = event => { const box = $("map").getBoundingClientRect(); return [event.clientX - box.left, event.clientY - box.top]; };
 room.addEventListener("pointermove", event => { if (event.pointerType === "mouse") map.hover(...place(event)); });
 room.addEventListener("pointerleave", () => map.leave()); room.addEventListener("pointerdown", event => map.wave(...place(event)));
 const tags = (a, b) => { $("plateA").firstElementChild.textContent = a; if (b) $("plateB").firstElementChild.textContent = b; $("plateB").style.opacity = b ? 1 : 0; $("plateB").setAttribute("aria-hidden", !b); };
@@ -38,9 +38,9 @@ async function show(number) {
   await wait(number ? 200 : 500); if (!still()) return;
   tags("your machine", "a copy"); await map.to("copy", 1, 1000); if (!still()) return;
   await wait(250); if (!still()) return;
+  $("plateB").classList.toggle("lost", step.change === "wipe");  // its floor goes dark while the files still cover it
   if (step.change) await map.to(step.change, 1, step.change === "wipe" ? 1500 : 700); else await wait(500);
   if (!still()) return;
-  $("plateB").classList.toggle("lost", step.change === "wipe");
   if (step.change === "wipe") tags("your machine", "the copy: files gone");
   const rows = [line(`${step.failed ? "✗ it ran and failed" : "✓ it ran"} in a copy, ${step.took ? step.took.toFixed(1) : "under 0.1"} s`, step.failed ? "bad" : "good"), ...step.lines.map(([text, kind]) => line(text, kind))];
   rows.forEach((row, n) => row.style.animationDelay = `${n * 70}ms`); $("result").replaceChildren(...rows);
@@ -131,6 +131,8 @@ $("steps").children[3].click();
 // --- The figures of the README.
 $("bars").innerHTML = [["Change code, run its tests", 49, 53], ["Change C, build it, run it", 22, 28], ["Get a database migration right", 19, 43], ["Just look around, nothing repeated", 0, 0]]
   .map(([what, low, high]) => `<div class="bar"><span>${what}</span><div>${high ? `<i class="most" style="width:${high}%"></i><i style="width:${low}%"></i><b style="left:calc(${high}% + 12px)">${low} to ${high}%</b>` : '<b class="none">no difference</b>'}</div></div>`).join("");
+
+new IntersectionObserver(([it], watch) => { if (it.isIntersecting) { watch.disconnect(); $("bars").classList.add("grow"); } }).observe($("saves"));
 
 let copied = 0;
 $("copy").onclick = async () => { try { await navigator.clipboard.writeText($("code").textContent); $("copy").textContent = "Copied"; } catch { getSelection().selectAllChildren($("code")); $("copy").textContent = "Selected"; } clearTimeout(copied); copied = setTimeout(() => $("copy").textContent = "Copy", 1600); };

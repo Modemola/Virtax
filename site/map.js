@@ -29,16 +29,16 @@ class DiskMap {
     const gl = this.gl, make = (type, text) => { const it = gl.createShader(type); gl.shaderSource(it, text); gl.compileShader(it); return it; };
     const program = this.program = gl.createProgram();
     gl.attachShader(program, make(gl.VERTEX_SHADER, `
-      attribute vec2 home; attribute float seed; attribute float kind;
+      attribute vec2 home; attribute float seed; attribute float kind; attribute float light;
       uniform vec2 size, a, b, touch; uniform mediump float shade; uniform float columns, cell, side, copy, wipe, build, drop, move, had, grown, growing, near, ring;
-      varying vec4 paint; varying vec3 look;  // look: cosine and sine of its turn, and how much light and shadow it has
+      varying vec4 paint; varying vec4 look;  // look: cosine and sine of its turn, how much light and shadow it has, and how much of its side is seen
       float ease(float t) { t = clamp(t, 0., 1.); return t * t * (3. - 2. * t); }
       // Each block starts a little later than the one before it: spread is how much of the time that takes.
       float late(float t, float when, float spread) { return ease((t - when * spread) / (1. - spread)); }
       void main() {
         vec2 in_a = a + (home + .5) * cell, in_b = b + (home + .5) * cell, at = in_a;
         float across = clamp(home.x / columns, 0., 1.), big = 1., up = 0., turn = 0., heat = 0., other = fract(seed * 7.31);
-        vec3 plain = mix(vec3(.70, .77, 1.), vec3(.91, .94, 1.), seed), shop = vec3(1., .84, .04);
+        vec3 plain = mix(vec3(.50, .60, 1.), vec3(.97, .98, 1.), light), shop = vec3(1., .84, .04);
         vec3 tone = kind > .5 ? shop : plain; float seen = 1., built = kind > 1.5 && kind < 2.5 ? 1. : 0.;
         if (side > .5) {
           float t = late(copy, seed * .4 + across * .6, .55), fly = sin(t * 3.1416);
@@ -54,6 +54,7 @@ class DiskMap {
           if (kind > 2.5) { big *= 1. + max(grown, growing) * .87; up += sin(growing * 3.1416) * .5; }
         } else {
           big *= 1. - late(move, seed, .5); if (kind > 2.5) big *= 1. + grown * .87;
+          up += sin(late(copy, seed * .4 + across * .6, .55) * 3.1416) * .22;  // it is lifted a little as it is read
         }
         big *= 1. - built * had;
         // Near the pointer blocks rise; from where it was pressed, or where a copy lands, a wave goes out.
@@ -63,29 +64,36 @@ class DiskMap {
         tone = mix(tone, vec3(1., .96, .74), clamp(heat * 9., 0., 1.)); tone = mix(tone, vec3(1., .294, .169), clamp(heat * 6. - .7, 0., 1.));
         paint = vec4(tone, seen); at.y -= up * cell * 5.;
         if (shade > .5) { at += vec2(up * 3., up * 9.) * cell; paint = vec4(.02, .04, .22, seen * .34 * clamp(up * 4., 0., 1.)); }
+        float glow = 0.;
+        if (shade > 1.5) {  // instead of a shadow, what burns throws light: it is added to what lies below
+          glow = smoothstep(.04, .2, heat) * (1. - smoothstep(.35, .85, heat)); big = 4.6 * step(.01, glow); turn = 0.; up = 0.; paint = vec4(vec3(1., .30, .07) * glow * .5, seen * step(.01, glow));
+        }
         big *= 1. + up * .75; turn += up * (other - .5) * .5;
         float turned = step(.01, abs(turn)), wide = max(floor(cell * .8), 1.) * big;
-        look = vec3(cos(turn), sin(turn), clamp((wide - 2.5) * .5, 0., 1.)); if (turned < .5) look.xy = vec2(0.);
+        look = vec4(cos(turn), sin(turn), clamp((wide - 2.5) * .5, 0., 1.), clamp((wide - 4.) * .3, 0., 1.)); if (turned < .5) look.xy = vec2(0.);
         gl_Position = vec4(at / size * 2. - 1., 0., 1.); gl_Position.y *= -1.;
-        gl_PointSize = wide * (1. + turned * .42); if (big < .02 || paint.a < .01) gl_Position = vec4(2., 2., 0., 1.);
+        gl_PointSize = wide * (turned > .5 ? (abs(look.x) + abs(look.y)) * 1.04 : 1.);  // no larger than the turned square needs
+        if (big < .02 || paint.a < .01) gl_Position = vec4(2., 2., 0., 1.);
       }`));
     gl.attachShader(program, make(gl.FRAGMENT_SHADER, `
-      precision mediump float; varying vec4 paint; varying vec3 look; uniform mediump float shade;
+      precision mediump float; varying vec4 paint; varying vec4 look; uniform mediump float shade;
       void main() {
-        vec2 at = gl_PointCoord - .5; float cover = 1.;
+        vec2 at = gl_PointCoord - .5; float cover = 1., side = 0.;
+        if (shade > 1.5) { float fall = max(0., 1. - dot(at, at) * 4.); gl_FragColor = vec4(paint.rgb * fall * fall, 0.); return; }
         if (look.x != 0. || look.y != 0.) {  // turned: the square is found within a larger one, with soft edges
-          at = vec2(at.x * look.x + at.y * look.y, at.y * look.x - at.x * look.y) * 1.42;
-          cover = 1. - smoothstep(.43, .53, max(abs(at.x), abs(at.y)));
+          at = vec2(at.x * look.x + at.y * look.y, at.y * look.x - at.x * look.y) * (abs(look.x) + abs(look.y)) * 1.04;
+          cover = 1. - smoothstep(.44, .52, max(abs(at.x), abs(at.y)));
+          side = look.w * max(smoothstep(.16, .22, at.y), .55 * smoothstep(.2, .26, at.x));  // a turning block shows two of its sides
         }
         // The light comes from the upper left.
-        vec3 tone = paint.rgb * (1. - (at.x + at.y) * .34 * look.z * (1. - shade)); float strong = paint.a * cover;
+        vec3 tone = paint.rgb * (1. - (at.x + at.y) * .42 * look.z * (1. - shade)) * (1. - vec3(.52, .46, .26) * side); float strong = paint.a * cover;
         gl_FragColor = vec4(min(tone, 1.) * strong, strong);
       }`));
     gl.linkProgram(program); if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) return false;
     gl.useProgram(program); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.spot = {}; for (const name of ["size", "a", "b", "columns", "cell", "side", "shade", "touch", "had", ...Object.keys(this.now)]) this.spot[name] = gl.getUniformLocation(program, name);
     this.buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-    ["home", "seed", "kind"].forEach((name, n) => { const at = gl.getAttribLocation(program, name); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, n ? 1 : 2, gl.FLOAT, false, 16, [0, 8, 12][n]); });
+    ["home", "seed", "kind", "light"].forEach((name, n) => { const at = gl.getAttribLocation(program, name); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, n ? 1 : 2, gl.FLOAT, false, 20, [0, 8, 12, 16][n]); });
     return true;
   }
 
@@ -104,8 +112,10 @@ class DiskMap {
     this.shape.spare = Math.floor(high - below);  // what whole pixels leave unused, for the page to close up
     const full = high - this.shape.spare + 2 * over; this.canvas.style.height = `${full}px`; this.canvas.width = Math.round(wide * dpr); this.canvas.height = Math.round(full * dpr);
     // The shop's files stand together in the corner: 9 across, 5 down. The rest fills what is left, row by row.
-    const data = this.data = new Float32Array(Files * 4); let at = 0;
-    const put = (x, y, kind) => { data.set([x, y, this.seed[at], kind], at * 4); at++; };
+    const data = this.data = new Float32Array(Files * 5); let at = 0;
+    // Files lie in drifts, some lighter, some darker, and the light falls in from the upper left.
+    const light = (x, y, seed) => Math.min(1, Math.max(0, .66 + Math.sin(x * .13 + Math.sin(y * .19) * 1.6) * Math.sin(y * .16 + x * .045) * .3 + (seed - .5) * .42 - x / columns * .16));
+    const put = (x, y, kind) => { data.set([x, y, this.seed[at], kind, light(x, y, this.seed[at])], at * 5); at++; };
     const rest = []; for (let y = 0; rest.length < Files - Shop; y++) for (let x = 0; x < columns && rest.length < Files - Shop; x++) if (x > 9 || y > 5) rest.push([x, y]);
     let dice = 7; const roll = () => (dice = Math.imul(dice, 1103515245) + 12345 >>> 0) / 2 ** 32;  // not `seed`, which says when each block moves
     for (let n = rest.length - 1; n > 0; n--) { const other = roll() * (n + 1) | 0; [rest[n], rest[other]] = [rest[other], rest[n]]; }
@@ -126,11 +136,11 @@ class DiskMap {
     set("cell", cell * dpr); set("columns", this.shape.wide / cell); set("had", this.had ? 1 : 0); for (const name in now) set(name, now[name]);
     gl.uniform2f(this.spot.touch, this.touch[0] * dpr, this.touch[1] * dpr);
     // The blocks are in no order, so the first of them are a fair share: two in five cast a shadow, which looks the same.
-    const pass = (side, shade) => { if (shade && this.plain) return; set("side", side); set("shade", shade); gl.drawArrays(gl.POINTS, 0, shade ? Files * .4 | 0 : Files); };
+    const pass = (side, shade) => { if (shade && this.plain) return; set("side", side); set("shade", shade); gl.drawArrays(gl.POINTS, 0, shade > 1 ? Files / 7 | 0 : shade ? Files * .4 | 0 : Files); };
     const aloft = ["copy", "wipe", "build", "move", "growing"].some(name => now[name] > 0 && now[name] < 1), felt = now.near > 0 || now.ring > 0;
     if (felt) pass(0, 1);
     pass(0, 0);
-    if (now.copy > 0) { if (aloft || felt) pass(1, 1); pass(1, 0); }
+    if (now.copy > 0) { const burns = now.wipe > 0 && now.wipe < 1 || now.build > 0 && now.build < 1; if (aloft && !burns || felt) pass(1, 1); pass(1, 0); if (burns) pass(1, 2); }
   }
 
   // Without WebGL: the same picture, without what lies between.
@@ -140,7 +150,7 @@ class DiskMap {
     for (const [side, from] of [[0, a], [1, now.move > .5 ? a : b]]) {
       if (side ? now.copy < .5 || now.drop > .5 : now.move > .5) continue;
       for (let n = 0; n < Files; n++) {
-        const [x, y, , kind] = this.data.subarray(n * 4, n * 4 + 4);
+        const [x, y, , kind] = this.data.subarray(n * 5, n * 5 + 4);
         if (kind === 2 && (this.had || side && now.build > .5) || side && now.wipe > .5) continue;
         pen.fillStyle = kind ? "#ffd60a" : "#ccd9ff"; pen.fillRect(from[0] + x * cell, from[1] + y * cell, cell * .74, cell * .74);
       }
