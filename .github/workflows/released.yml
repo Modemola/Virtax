@@ -16,7 +16,7 @@ jobs:
       matrix: { part: [try, person, ask-1, ask-2] }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env: { VIRTAX_VERSION: "0.1.22" }
+    env: { VIRTAX_VERSION: "0.1.28" }
     steps:
       - uses: actions/checkout@v4
       - name: Install both, as the README says

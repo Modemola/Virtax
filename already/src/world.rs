@@ -8,7 +8,7 @@ use tokio::sync::mpsc::error::SendTimeoutError;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
 use virtax::{
-    Arrival, Client, DiskId, Egress, Exec, KeptInput, Machine, MachineId, Net, Phase, PointId, RemoveDisks, Terminal,
+    Arrival, Client, DiskId, Egress, Ended, Exec, KeptInput, Machine, MachineId, Net, Phase, PointId, RemoveDisks, Terminal,
     Typed, Written,
 };
 
@@ -156,21 +156,40 @@ async fn runs(client: &Client, machine: &MachineId, name: &str) -> Result<bool, 
     Ok(!matches!(next, Ok(Some(Ok(Written::Exited(_))) | None)))
 }
 
+/// Whether the machine has the shell this is made for: a small image may have none.
+async fn has_bash(client: &Client, machine: &MachineId) -> Result<bool, virtax::Error> {
+    let command = Exec::new(["bash", "-c", ":"]);
+    let mut wrote = client.machine(machine).exec(command, tokio_stream::empty()).await?;
+    while let Some(written) = wrote.next().await {
+        if let Written::Exited(ended) = written? {
+            return Ok(ended == Ended::Code(0));
+        }
+    }
+    Ok(true)
+}
+
 impl World {
     /// Goes into a machine: takes up the session there is, or starts one. True when it took one up.
     pub async fn enter(
         client: &Client,
         machine: Machine,
         size: Terminal,
-        agent: &[u8],
+        agent: &crate::Agent,
         heard: &mpsc::Sender<Heard>,
     ) -> Result<(Self, bool), Failed> {
         let handle = client.machine(&machine.id);
         // Each is taken up if it runs there, and started if not; any other failure is told.
         let shell_runs = runs(client, &machine.id, SHELL).await?;
         let agent_runs = runs(client, &machine.id, AGENT).await?;
+        if !shell_runs && !has_bash(client, &machine.id).await? {
+            return Err(format!(
+                "{} has no bash, which Already needs; nothing was changed in it",
+                machine.id
+            )
+            .into());
+        }
         if !agent_runs {
-            let program = agent.to_vec();
+            let program = agent.of(machine.needs.architecture)?.to_vec();
             handle.fs().mkdir("/.already", Some(0o755)).await?;
             for (path, bytes, mode) in [
                 ("/.already/agent", program, 0o755),

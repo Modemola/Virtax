@@ -7,7 +7,7 @@ mod world;
 
 use std::path::PathBuf;
 
-use virtax::Client;
+use virtax::{Architecture, Client};
 
 const USAGE: &str = "Usage: already MACHINE [--agent PATH] [--log PATH]
        already ask MACHINE [--only-changes]
@@ -35,12 +35,39 @@ ALREADY_STEPS=N  how many commands ahead are run, each in a machine of its own (
 ALREADY_HIDE=1   do not show the guess
 ALREADY_NEVER=1  do not guess";
 
-/// The agent, when this program was built with ALREADY_AGENT saying where it is; else nothing.
-const AGENT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/agent"));
+/// The agent for each kind of machine, when this program was built with ALREADY_AGENT and ALREADY_AGENT_ARM64 saying where
+/// they are; else nothing.
+const X86_64: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/agent"));
+const ARM64: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/agent-arm64"));
+
+/// The program that is put into the machine.
+pub enum Agent {
+    /// The one that was named, or lay beside this program, whatever the machine is.
+    Given(Vec<u8>),
+    BuiltIn,
+}
+
+impl Agent {
+    /// The one that runs in machines of this kind.
+    pub fn of(&self, architecture: Architecture) -> Result<&[u8], String> {
+        let program = match (self, architecture) {
+            (Self::Given(program), _) => program,
+            (Self::BuiltIn, Architecture::X86_64) => X86_64,
+            (Self::BuiltIn, Architecture::Arm64) => ARM64,
+            _ => &[],
+        };
+        if program.is_empty() {
+            return Err(format!(
+                "this program was built without an agent for {architecture} machines"
+            ));
+        }
+        Ok(program)
+    }
+}
 
 pub struct Options {
     pub machine: String,
-    pub agent: Vec<u8>,
+    pub agent: Agent,
     pub log: Option<PathBuf>,
     pub only_changes: bool,
 }
@@ -86,12 +113,13 @@ fn options() -> Result<(Mode, Options), String> {
     }
     let machine = machine.ok_or(USAGE)?;
     let agent = match agent {
-        _ if matches!(mode, Mode::Mcp) => Vec::new(),
-        None if !AGENT.is_empty() => AGENT.to_vec(),
+        _ if matches!(mode, Mode::Mcp) => Agent::BuiltIn,
+        None if !X86_64.is_empty() || !ARM64.is_empty() => Agent::BuiltIn,
         path => {
             let beside = || std::env::current_exe().map(|it| it.with_file_name("already-agent"));
             let path = path.map_or_else(beside, Ok).map_err(|e| e.to_string())?;
-            std::fs::read(&path).map_err(|e| format!("cannot read the agent {}: {e}", path.display()))?
+            let program = std::fs::read(&path);
+            Agent::Given(program.map_err(|e| format!("cannot read the agent {}: {e}", path.display()))?)
         }
     };
     Ok((

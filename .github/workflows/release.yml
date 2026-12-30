@@ -3,25 +3,23 @@ on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
+  contents: read
 jobs:
+  # What is built runs programs of others, which are not to find a key to this repository.
+  build:
+    uses: ./.github/workflows/build.yml
   release:
+    needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
-      # What is built runs programs of others, which are not to find a key to this repository.
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - run: sudo apt-get install -y -q musl-tools > /dev/null
-      - run: rustup target add x86_64-unknown-linux-musl
+      - uses: actions/download-artifact@v4
+        with: { pattern: "already*", path: out, merge-multiple: true }
       - run: |
-          to=target/x86_64-unknown-linux-musl/release
-          cargo build --locked --release --target x86_64-unknown-linux-musl -p already-agent
-          ALREADY_AGENT=$PWD/$to/already-agent cargo build --locked --release --target x86_64-unknown-linux-musl -p already
-          cd $to && ./already --version && ldd ./already 2>&1 | grep -q "statically linked" && sha256sum already > already.sha256
-      - run: |
-          cd target/x86_64-unknown-linux-musl/release
+          cd out; for sum in *.sha256; do sha256sum -c "$sum"; done; [ "$(ls | wc -l)" = 6 ]
           # The release is there already when it was made on GitHub's page, which makes the tag too.
           gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" already already.sha256 --clobber
-        env: { GH_TOKEN: "${{ github.token }}" }
+          gh release upload "$GITHUB_REF_NAME" * --clobber
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }

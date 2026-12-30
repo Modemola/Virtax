@@ -11,6 +11,19 @@ machine, some 15 ms later. Say no, and nothing happened.
 It works for [an AI agent's commands](#for-an-ai-agent-see-what-it-did-before-you-say-yes) and for
 [your own typing](#for-your-own-typing-done-before-you-press-enter).
 
+## What is new here
+
+Everything in this repository was written during the hackathon, from 26 December on. What we have not found elsewhere:
+
+- **The copy becomes the machine.** A command runs once, in a copy of the running machine, and on a yes the copy takes over: your
+  terminal, its shell, its name and its network move, some 15 ms later. Nothing is run again.
+- **It proves that nothing changed before it does so.** Every process is stopped and compared with how it was when the copy was
+  made; otherwise the copy is thrown away.
+- **Copies of copies**, up to three commands ahead, and a way round the 64 layers a machine's memory may have.
+
+It is some 1,000 lines of Rust in the machine, more beside you, and [tests that kill it halfway](#two-promises).
+[What we learned about virtax](#what-we-learned-about-virtax) may be of use to who builds it.
+
 ## How it works
 
 ![Your running machine is copied and the command runs in the copy. On a yes your machine is held still and compared; if nothing changed, your terminal, name and network move to the copy.](docs/how.svg)
@@ -71,8 +84,9 @@ And it goes on from there: the copy is itself copied and the command after it ru
 
 ## Run it on your cluster
 
-You need a virtax cluster, `vx`, and Linux on x86-64. A spare host becomes a cluster of one with
-`VIRTAX_VERSION=0.1.22 tests/cluster.sh`, which is how our tests make theirs.
+You need a virtax cluster, and `vx` and Already on the computer in front of you: Linux on x86-64 or arm64, or a Mac with Apple
+silicon. A spare host becomes a cluster of one with `tests/cluster.sh`, which is how our tests make theirs. All of them
+pass on virtax 0.1.28.
 
     curl -fsSL https://raw.githubusercontent.com/Modemola/Virtax/main/install.sh | sh
     export VIRTAX_API=... VIRTAX_API_KEY=...
@@ -85,7 +99,8 @@ After a switch the session goes on in a copy. The machine you named is stopped a
 name again to come back to the session.
 
 To build it: `cargo build --release --target x86_64-unknown-linux-musl -p already-agent`, then the same with `-p already` and
-`ALREADY_AGENT` set to the path of the first.
+`ALREADY_AGENT` set to the path of the first. For arm64 machines there is `ALREADY_AGENT_ARM64`;
+[the workflow](.github/workflows/build.yml) builds all of it.
 
 ## What it is worth
 
@@ -182,7 +197,8 @@ in the code.
 - Each copy that was kept holds some of the cluster's storage, about 150 MiB in our test (8 GiB after 53), and we have not seen it given back. Already makes none any more when that would leave less than
   2 GiB free (`ALREADY_ROOM`, in GiB), and says so: a machine whose storage runs out waits at its next write.
 - Each step ahead is a machine that runs, up to three at once; `ALREADY_STEPS=1` keeps it to one.
-- One disk, bash, x86-64.
+- One disk, and bash. Whole sessions were only run on x86-64 clusters. For arm64 and Macs the program and its tests without a cluster
+  run on such computers, but we had no arm64 host with KVM to try a session on.
 
 ## Tests
 
@@ -196,4 +212,4 @@ for eight minutes. [The workflow](.github/workflows/already.yml) runs all of the
 Running ahead of the user is old: Speculator (2005) did it in the kernel. In this hackathon, MITOSIS runs predicted
 requests to a service in copies of its machine. Already does it for the terminal a person types in.
 
-Made for the virtax Holiday Hackathon; everything here was written during it. Apache 2.0.
+Made for the virtax Holiday Hackathon, all of it during the hackathon. Apache 2.0.

@@ -1,0 +1,74 @@
+# The program for each computer it is for, built and tried on one of its kind. A release hands on what this made.
+name: build
+on:
+  workflow_call:
+  push:
+    branches: ["**"]
+    paths: [core/**, agent/**, already/**, shell/**, tests/agent_test.py, tests/shell_test.py, tests/mcp_test.py, install.sh, Cargo.*, .github/workflows/build.yml, .github/workflows/release.yml]
+permissions:
+  contents: read
+jobs:
+  # Each program has both inside: the machine may be of another kind than the computer in front of the person.
+  agents:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+          mkdir agents
+          for kind in x86_64 aarch64; do
+            cargo build --locked --release --target $kind-unknown-linux-musl -p already-agent
+            cp target/$kind-unknown-linux-musl/release/already-agent agents/$kind
+          done
+          file agents/x86_64 | grep "x86-64.*static"; file agents/aarch64 | grep "aarch64.*static"
+      - uses: actions/upload-artifact@v4
+        with: { name: agents, path: agents, if-no-files-found: error }
+  program:
+    needs: agents
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: ubuntu-24.04, target: x86_64-unknown-linux-musl, name: already }
+          - { on: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, name: already-linux-arm64 }
+          - { on: macos-15, target: aarch64-apple-darwin, name: already-macos-arm64 }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: agents, path: agents }
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q musl-tools > /dev/null
+          echo "CC_$(echo ${{ matrix.target }} | tr - _)=musl-gcc" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          rustup target add ${{ matrix.target }}
+          export ALREADY_AGENT=$PWD/agents/x86_64 ALREADY_AGENT_ARM64=$PWD/agents/aarch64
+          cargo build --locked --release --target ${{ matrix.target }} -p already
+          mkdir out; cp target/${{ matrix.target }}/release/already out/${{ matrix.name }}; cd out
+          if command -v sha256sum > /dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
+          $sum ${{ matrix.name }} > ${{ matrix.name }}.sha256
+          if [ "$RUNNER_OS" = Linux ]; then ldd ./${{ matrix.name }} 2>&1 | grep -qE "statically linked|not a dynamic" || exit 1; fi
+          ls -l
+      - name: Put in as the README says, from what was built
+        run: |
+          ALREADY_FROM=file://$PWD/out ALREADY_TO=$PWD/in sh install.sh
+          mkdir bad; cp out/* bad; echo x >> bad/${{ matrix.name }}
+          if ALREADY_FROM=file://$PWD/bad ALREADY_TO=$PWD/not sh install.sh; then exit 1; fi; test ! -e not
+      - name: Its tests that need no cluster
+        run: |
+          cargo test --locked -p already-core -p already
+          python3 -m venv venv; venv/bin/pip install -q pyte mcp==2.4.1
+          ALREADY=$PWD/in/already venv/bin/python tests/mcp_test.py
+          if [ "$RUNNER_OS" = Linux ]; then
+            venv/bin/python tests/shell_test.py
+            chmod +x agents/*; sudo python3 tests/agent_test.py "$PWD/agents/$(uname -m)"
+          fi
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.name }}", path: out, if-no-files-found: error }
