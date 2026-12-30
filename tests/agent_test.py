@@ -50,9 +50,12 @@ class Test(unittest.TestCase):
             self.agent.process.kill(); self.agent.process.wait()
 
     def child(self, code):
-        process = subprocess.Popen([sys.executable, "-c", f"import os,sys,time,mmap\nD={self.dir!r}\n" + code],
-                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        # It says when it is up, which takes long on a busy computer; then it has a moment for what it is to do.
+        up, says = os.pipe()
+        process = subprocess.Popen([sys.executable, "-c", f"import os,sys,time,mmap,ctypes,threading\nD={self.dir!r}\nos.close({says})\n" + code],
+                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, pass_fds=[says])
         self.children.append(process)
+        os.close(says); os.read(up, 1); os.close(up)
         time.sleep(0.25)
         return process
 
@@ -279,7 +282,8 @@ class Test(unittest.TestCase):
 
     def test_a_process_whose_first_thread_ended_is_none_that_ended(self):
         child = self.child(self.COUNTS + "threading.Thread(target=go).start(); time.sleep(0.05); ctypes.CDLL(None).pthread_exit(None)")
-        self.assertIn(") Z", open(f"/proc/{child.pid}/stat").read())
+        end = time.monotonic() + 10
+        while ") Z" not in (stat := open(f"/proc/{child.pid}/stat").read()): self.assertLess(time.monotonic(), end, stat)
         self.start(); time.sleep(0.4); self.assertGreater(self.stood(), 4)
         self.assertNotIn("same", self.agent.read())
 
@@ -418,4 +422,4 @@ if __name__ == "__main__":
         sys.exit(subprocess.call(["unshare", "--pid", "--net", "--fork", "--mount-proc", "sh", "-c",
             '"$@"; exit $?', "sh", sys.executable, *sys.argv]))
     warnings.simplefilter('ignore')
-    unittest.main(warnings='ignore', argv=sys.argv[:1])
+    unittest.main(warnings='ignore', argv=sys.argv[:1] + sys.argv[2:])
