@@ -271,6 +271,14 @@ class Test(unittest.TestCase):
         print(f"\nshop was {before}, is {found.split()[:1]}; the machine has {address}")
         self.assertEqual({line.split()[0] for line in found.splitlines()}, {address})
 
+    def test_a4_a_machine_without_bash_is_told_and_left_as_it_is(self):
+        vx("machine", "exec", self.machine, "--", "sh", "-c", "mv $(readlink -f $(command -v bash)) /root/bash.away")
+        self.terminal = t = Terminal(self.machine, self.state)
+        while t.read(20):
+            pass
+        self.assertIn("has no bash", " ".join(t.lines()))
+        self.assertEqual(vx("machine", "exec", self.machine, "--", "sh", "-c", "ls -d /.already || true").strip(), "")
+
     def test_2_a_wrong_guess_leaves_no_trace(self):
         t = self.open()
         t.ran_ahead(2.5)

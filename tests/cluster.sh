@@ -1,6 +1,8 @@
 #!/bin/bash
 # Makes this Linux host, one that can be spared, a virtax cluster of a single node.
 set -euo pipefail
+releases=https://storage.googleapis.com/virtax-releases
+export VIRTAX_VERSION=${VIRTAX_VERSION:-$(curl -fsSL $releases/releases/latest)}
 mkdir -p ~/.ssh && chmod 700 ~/.ssh && chmod go-w ~
 ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
 cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
