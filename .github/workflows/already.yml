@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      VIRTAX_VERSION: "0.1.22"
+      VIRTAX_VERSION: "0.1.28"
       PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v4
