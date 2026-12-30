@@ -128,7 +128,10 @@ class Test(unittest.TestCase):
                     killed = True; self.steady(); events = t.events()
                     os.kill(t.pid, signal.SIGKILL); os.waitpid(t.pid, 0)
                     self.base.terminal = t = Terminal(self.machine, self.state, show=True)
-                    t.until("133;B;", 30); t.read_quiet(1.5); t.type("\x15"); t.read_quiet(0.3); self.look(given, t.pid)
+                    t.until("133;B;", 30)
+                    # All that was written before is shown again first, a long `much` too: what is read must not be of then.
+                    while t.read(1.5): self.assertLess(time.monotonic(), begun + MINUTES * 60 + 60, "it never rests")
+                    t.type("\x15"); t.read_quiet(0.3); self.look(given, t.pid)
             self.look(given, t.pid)
         except BaseException:
             print("last acts:", t.events()[-12:], "\n" + "\n".join(t.lines())); print("did last:", self.acts[-12:], "\nwrote last:", t.wrote[-700:]); whats_wrong(self.now(), t.pid); raise

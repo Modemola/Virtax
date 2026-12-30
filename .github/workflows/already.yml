@@ -20,7 +20,7 @@ jobs:
   whole:
     strategy:
       fail-fast: false
-      matrix: { part: [ask-1, ask-2, kill-1, kill-2, kill-3, kill-4, kill-5, shown, scenarios, chain, long-typing, long-asking, moment, slowdown, demo, demo-2, demo-3, try, soak-typing, soak-typing-93136, soak-asking, session-test, session-compile, session-data, session-look, session-test-2, session-compile-2, session-data-2, session-test-3, session-compile-3, session-data-3] }
+      matrix: { part: [ask-1, ask-2, kill-1, kill-2, kill-3, kill-4, kill-5, shown, scenarios, chain, long-typing, long-asking, moment, slowdown, demo, demo-2, demo-3, try, soak-typing, soak-typing-93136, soak-typing-66760, soak-asking, session-test, session-compile, session-data, session-look, session-test-2, session-compile-2, session-data-2, session-test-3, session-compile-3, session-data-3] }
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:

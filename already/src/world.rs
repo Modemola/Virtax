@@ -8,8 +8,8 @@ use tokio::sync::mpsc::error::SendTimeoutError;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
 use virtax::{
-    Arrival, Client, DiskId, Egress, Ended, Exec, KeptInput, Machine, MachineId, Net, Phase, PointId, RemoveDisks, Terminal,
-    Typed, Written,
+    Arrival, Client, DiskId, Egress, Ended, Exec, KeptInput, Machine, MachineId, Net, Phase, PointId, RemoveDisks,
+    Terminal, Typed, Written,
 };
 
 /// For the tests: ALREADY_STOP_AT names a step, and there this program is killed; or it is held still, for NAME:pause.
