@@ -11,7 +11,13 @@ ALREADY, DISK = os.environ["ALREADY"], os.environ["DISK"]
 
 
 def vx(*words, check=True, give=None):
-    done = subprocess.run(["vx", *words], capture_output=True, input=give, timeout=60)
+    end = time.monotonic() + 15
+    while True:
+        done = subprocess.run(["vx", *words], capture_output=True, input=give, timeout=60)
+        # Refused, so not done, while a copy is made just then: whoever wants it asks again.
+        if not (check and done.returncode and b"cannot do this in the phase it is in" in done.stderr and time.monotonic() < end):
+            break
+        time.sleep(0.2)
     if check and done.returncode:
         raise AssertionError(f"vx {words}: {done.stderr.decode()}")
     return done.stdout.decode()
