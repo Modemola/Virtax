@@ -2,24 +2,47 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag: { required: true, description: "a release there is, to attach its programs to" }
 permissions:
   contents: read
 jobs:
   # What is built runs programs of others, which are not to find a key to this repository.
-  build:
+  # GitHub's Macs can be long in coming: those on Linux are not to wait for them.
+  build-linux:
     uses: ./.github/workflows/build.yml
-  release:
-    needs: build
+    with: { only: linux, ref: "${{ inputs.tag || github.ref_name }}" }
+  build-mac:
+    uses: ./.github/workflows/build.yml
+    with: { only: mac, ref: "${{ inputs.tag || github.ref_name }}" }
+  linux:
+    needs: build-linux
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
-        with: { pattern: "already*", path: out, merge-multiple: true }
+        with: { pattern: "already{,-linux-arm64}", path: out, merge-multiple: true }
       - run: |
-          cd out; for sum in *.sha256; do sha256sum -c "$sum"; done; [ "$(ls | wc -l)" = 6 ]
+          cd out; for sum in *.sha256; do sha256sum -c "$sum"; done; [ "$(ls | wc -l)" = 4 ]
           # The release is there already when it was made on GitHub's page, which makes the tag too.
-          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" * --clobber
-        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes || gh release view "$TAG" > /dev/null
+          gh release upload "$TAG" * --clobber
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", TAG: "${{ inputs.tag || github.ref_name }}" }
+  mac:
+    needs: build-mac
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "already-macos-arm64", path: out, merge-multiple: true }
+      - run: |
+          cd out; for sum in *.sha256; do sha256sum -c "$sum"; done; [ "$(ls | wc -l)" = 2 ]
+          # The release is there already when it was made on GitHub's page, which makes the tag too.
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes || gh release view "$TAG" > /dev/null
+          gh release upload "$TAG" * --clobber
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", TAG: "${{ inputs.tag || github.ref_name }}" }

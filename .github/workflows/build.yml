@@ -2,6 +2,9 @@
 name: build
 on:
   workflow_call:
+    inputs:
+      only: { type: string, default: "", description: "linux or mac: those programs alone" }
+      ref: { type: string, default: "", description: "what to build, unless it is what started this" }
   push:
     branches: ["**"]
     paths: [core/**, agent/**, already/**, shell/**, tests/agent_test.py, tests/shell_test.py, tests/mcp_test.py, install.sh, Cargo.*, .github/workflows/build.yml, .github/workflows/release.yml]
@@ -14,7 +17,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, ref: "${{ inputs.ref }}" }
       - run: |
           rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
           export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
@@ -25,33 +28,32 @@ jobs:
           done
           file agents/x86_64 | grep "x86-64.*static"; file agents/aarch64 | grep "aarch64.*static"
       - uses: actions/upload-artifact@v4
-        with: { name: agents, path: agents, if-no-files-found: error }
+        with: { name: "agents${{ inputs.only }}", path: agents, if-no-files-found: error }
   program:
     needs: agents
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { on: ubuntu-24.04, target: x86_64-unknown-linux-musl, name: already }
-          - { on: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, name: already-linux-arm64 }
-          - { on: macos-15, target: aarch64-apple-darwin, name: already-macos-arm64 }
-    runs-on: ${{ matrix.on }}
+        name: ${{ fromJSON(inputs.only == 'mac' && '["already-macos-arm64"]' || inputs.only == 'linux' && '["already", "already-linux-arm64"]' || '["already", "already-linux-arm64", "already-macos-arm64"]') }}
+    env:
+      TARGET: ${{ matrix.name == 'already' && 'x86_64-unknown-linux-musl' || matrix.name == 'already-linux-arm64' && 'aarch64-unknown-linux-musl' || 'aarch64-apple-darwin' }}
+    runs-on: ${{ matrix.name == 'already' && 'ubuntu-24.04' || matrix.name == 'already-linux-arm64' && 'ubuntu-24.04-arm' || 'macos-15' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, ref: "${{ inputs.ref }}" }
       - uses: actions/download-artifact@v4
-        with: { name: agents, path: agents }
+        with: { name: "agents${{ inputs.only }}", path: agents }
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q > /dev/null; sudo apt-get install -y -q musl-tools > /dev/null
-          echo "CC_$(echo ${{ matrix.target }} | tr - _)=musl-gcc" >> "$GITHUB_ENV"
+          echo "CC_$(echo $TARGET | tr - _)=musl-gcc" >> "$GITHUB_ENV"
       - name: Build
         run: |
-          rustup target add ${{ matrix.target }}
+          rustup target add $TARGET
           export ALREADY_AGENT=$PWD/agents/x86_64 ALREADY_AGENT_ARM64=$PWD/agents/aarch64
-          cargo build --locked --release --target ${{ matrix.target }} -p already
-          mkdir out; cp target/${{ matrix.target }}/release/already out/${{ matrix.name }}; cd out
+          cargo build --locked --release --target $TARGET -p already
+          mkdir out; cp target/$TARGET/release/already out/${{ matrix.name }}; cd out
           if command -v sha256sum > /dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
           $sum ${{ matrix.name }} > ${{ matrix.name }}.sha256
           if [ "$RUNNER_OS" = Linux ]; then ldd ./${{ matrix.name }} 2>&1 | grep -qE "statically linked|not a dynamic" || exit 1; fi
@@ -75,6 +77,7 @@ jobs:
   # As a release takes them: all three, each with its sum, and whole.
   together:
     needs: program
+    if: ${{ !inputs.only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
